@@ -3,6 +3,13 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --font-orbitron: "Orbitron Variable";
+    --font-heading: "Space Grotesk Variable";
+    --font-sans: "IBM Plex Sans";
+    --font-mono: "IBM Plex Mono";
+  }
+
   /* Default: Classic Engineering Console Theme */
   :root,
   [data-theme="console"] {
