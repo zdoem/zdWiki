@@ -1,3 +1,4 @@
+import { describe, it, expect } from "vitest";
 import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vitest';
@@ -8,7 +9,8 @@ vi.mock('@/store/consoleStore', () => ({
   useConsole: () => ({ openDetail: vi.fn() })
 }));
 vi.mock('@/lib/api', () => ({
-  getApiBase: () => 'http://localhost:8000'
+  getApiBase: () => 'http://localhost:8000',
+  apiFetch: (...args: Parameters<typeof fetch>) => global.fetch(...args)
 }));
 
 // Mock fetch

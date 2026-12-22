@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useCallback, useState, useEffect } from "react";
+import React, { useMemo, useCallback, useState, useEffect, useRef } from "react";
 import ReactFlow, {
   Node,
   Edge,
@@ -13,9 +13,11 @@ import ReactFlow, {
   Position,
   Handle,
   BackgroundVariant,
+  ReactFlowInstance,
 } from "reactflow";
 import "reactflow/dist/style.css";
 import { GraphData } from "@/lib/api";
+import { useActiveGraphEvents } from '@/lib/useLiveGraph';
 import { getTypeIcon } from "./icons";
 
 /* ──────────────────────────────────────────────
@@ -307,7 +309,7 @@ function layoutGraph(graphData: GraphData) {
         stroke: `${colors.dot}88`,
         strokeWidth: 1.6,
       },
-      animated: e.source === centerId || e.target === centerId,
+      animated: false,
       markerEnd: {
         type: MarkerType.ArrowClosed,
         color: colors.dot,
@@ -455,10 +457,27 @@ const NodeInspector: React.FC<NodeInspectorProps> = ({ node, onNavigate, onClose
 interface GraphViewProps {
   graphData: GraphData;
   onNodeClick?: (nodeId: string) => void;
+  liveEvents?: import('@/lib/useLiveGraph').LiveGraphEvent[];
 }
 
-export const GraphView: React.FC<GraphViewProps> = ({ graphData, onNodeClick }) => {
+export const GraphView: React.FC<GraphViewProps> = ({ graphData, onNodeClick, liveEvents }) => {
+  const [liveMode, setLiveMode] = useState(true);
+  const [followLive, setFollowLive] = useState(true);
+  const flow = useRef<ReactFlowInstance | null>(null);
+  const fittedEvent = useRef('');
+  const activeEvents = useActiveGraphEvents(liveEvents);
   const [inspectedNode, setInspectedNode] = useState<GraphData["nodes"][0] | null>(null);
+  const [motionEnabled, setMotionEnabled] = useState(true);
+  const [reducedMotion, setReducedMotion] = useState(true);
+  const [motionSpeed, setMotionSpeed] = useState("1");
+
+  useEffect(() => {
+    const preference = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    const update = () => setReducedMotion(preference?.matches ?? false);
+    update();
+    preference?.addEventListener("change", update);
+    return () => preference?.removeEventListener("change", update);
+  }, []);
 
   const { nodes: initialNodes, edges: initialEdges } = useMemo(
     () => layoutGraph(graphData),
@@ -467,6 +486,34 @@ export const GraphView: React.FC<GraphViewProps> = ({ graphData, onNodeClick }) 
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges);
+  const hasLiveFeed = liveEvents !== undefined;
+  const isAnimating = motionEnabled && !reducedMotion;
+  const initialLiveNodes: Node[] = useMemo(() => liveMode && hasLiveFeed ? activeEvents.map((event, i) => {
+    const target = initialNodes.find(node => event.object_ids.includes(node.id));
+    return { id: `live-event-${event.id}`, type: 'knowledgeNode', position: { x: (target?.position.x ?? 500) - 340, y: (target?.position.y ?? 400) + i * 130 }, data: { type: 'activity', label: `${event.kind === 'knowledge_saved' ? 'บันทึก' : event.kind === 'search_completed' ? 'ค้นหา' : 'MCP'} #${event.id}`, summary: `${event.tool || event.channel} · ${event.outcome} · ${event.object_ids.length} objects` }, style: { border: '2px solid #22d3ee', borderRadius: 12 } };
+  }) : [], [liveMode, hasLiveFeed, activeEvents, initialNodes]);
+  const [liveNodes, setLiveNodes, onLiveNodesChange] = useNodesState(initialLiveNodes);
+  useEffect(() => { setLiveNodes(initialLiveNodes); }, [initialLiveNodes, setLiveNodes]);
+  useEffect(() => {
+    const key = `${liveNodes.map(node => node.id).join(',')}:${nodes.length}`;
+    if (followLive && liveMode && liveNodes.length && liveNodes.every(node => node.width && node.height) && nodes.every(node => node.width && node.height) && fittedEvent.current !== key && flow.current) {
+      fittedEvent.current = key;
+      const targets = new Set(activeEvents.flatMap(event => event.object_ids));
+      flow.current.fitView({nodes: [...liveNodes, ...nodes.filter(node => targets.has(node.id))], padding: 0.3, duration: reducedMotion ? 0 : 250});
+    }
+  }, [liveNodes, nodes, activeEvents, followLive, liveMode, reducedMotion]);
+  const eventEdges: Edge[] = liveNodes.flatMap(node => {
+    const event = activeEvents.find(item => `live-event-${item.id}` === node.id);
+    return (event?.object_ids || []).filter(id => nodes.some(n => n.id === id)).map(id => ({ id: `${node.id}-${id}`, source: node.id, target: id, label: event?.kind === 'knowledge_saved' ? 'saved' : 'accessed', animated: isAnimating, markerEnd: { type: MarkerType.ArrowClosed, color: '#22d3ee' }, style: { stroke: '#22d3ee', strokeWidth: 3, animationDuration: `${2 / Number(motionSpeed)}s` } }));
+  });
+  const displayEdges = useMemo(() => edges.map((edge) => ({
+    ...edge,
+    animated: isAnimating && (!hasLiveFeed || !liveMode),
+    style: {
+      ...edge.style,
+      animationDuration: `${2 / Number(motionSpeed)}s`,
+    },
+  })), [edges, isAnimating, motionSpeed, hasLiveFeed, liveMode]);
 
   // Sync state whenever layout or graphData changes
   useEffect(() => {
@@ -491,6 +538,7 @@ export const GraphView: React.FC<GraphViewProps> = ({ graphData, onNodeClick }) 
 
   return (
     <div
+      data-live-edge-count={eventEdges.length}
       className="w-full h-full min-h-[450px] rounded-xl overflow-hidden border border-hairline relative"
       style={{
         background: "radial-gradient(ellipse at 50% 40%, #0d1520 0%, #060a10 70%, #030508 100%)",
@@ -504,11 +552,40 @@ export const GraphView: React.FC<GraphViewProps> = ({ graphData, onNodeClick }) 
         }}
       />
 
+      <div className="absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-slate-700 bg-[#060a10]/95 p-2 text-xs text-slate-200">
+        {hasLiveFeed && <div role="group" aria-label="โหมดการไหล" className="flex gap-1">
+          <button type="button" onClick={() => setLiveMode(true)} aria-pressed={liveMode} className="rounded border px-2 py-1 aria-pressed:border-cyan-500">Live events</button>
+          <button type="button" onClick={() => setLiveMode(false)} aria-pressed={!liveMode} className="rounded border px-2 py-1 aria-pressed:border-cyan-500">Relation flow</button>
+        </div>}
+        {hasLiveFeed && liveMode && <button type="button" aria-pressed={followLive} onClick={() => { fittedEvent.current = ''; setFollowLive(value => !value); }} className="rounded border px-2 py-1">ติดตามเหตุการณ์</button>}
+        <button
+          type="button"
+          aria-label={isAnimating ? "Pause graph animation" : "Play graph animation"}
+          aria-pressed={isAnimating}
+          disabled={reducedMotion || (edges.length === 0 && eventEdges.length === 0)}
+          onClick={() => setMotionEnabled((enabled) => !enabled)}
+          className="rounded border border-cyan-700 px-2 py-1 hover:bg-cyan-950 disabled:opacity-50"
+        >
+          {isAnimating ? "⏸ หยุดการไหล" : "▶ เล่นการไหล"}
+        </button>
+        <label className="flex items-center gap-1">
+          ความเร็ว
+          <select aria-label="Graph animation speed" value={motionSpeed} onChange={(event) => setMotionSpeed(event.target.value)} disabled={reducedMotion || edges.length === 0} className="rounded px-1 py-1" style={{ backgroundColor: "#0f172a", color: "#e2e8f0", colorScheme: "dark" }}>
+            <option value="0.5">0.5×</option>
+            <option value="1">1×</option>
+            <option value="2">2×</option>
+          </select>
+        </label>
+        <span className="text-[10px] text-slate-400">{hasLiveFeed && liveMode ? 'เหตุการณ์จริง → รายการที่ใช้งาน · แสดง 8 วินาที' : 'แสดงทิศทางความสัมพันธ์ · ไม่ใช่ live data transfer'}</span>
+        {reducedMotion && <span role="status" className="text-[10px] text-slate-400">ปิดการเคลื่อนไหวตาม Reduce Motion</span>}
+      </div>
+
       <ReactFlow
+        onInit={(instance) => { flow.current = instance; }}
         key={graphData.center_id || "all-nodes"}
-        nodes={nodes}
-        edges={edges}
-        onNodesChange={onNodesChange}
+        nodes={[...nodes, ...liveNodes]}
+        edges={[...displayEdges, ...eventEdges]}
+        onNodesChange={(changes) => { onNodesChange(changes); onLiveNodesChange(changes); }}
         onEdgesChange={onEdgesChange}
         onNodeClick={handleNodeClick}
         nodeTypes={nodeTypes}

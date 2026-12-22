@@ -67,6 +67,18 @@ class GeminiProvider(BaseLLMProvider):
         logger.error(f"All Gemini models and retry attempts failed: {last_error}")
         raise RuntimeError(f"Gemini API request failed: {last_error}") from last_error
 
+    def generate_once(self, prompt: str, system_instruction: Optional[str] = None) -> LLMResponse:
+        if not self._client:
+            raise RuntimeError("Gemini client is not configured")
+        started = time.time()
+        response = self._client.models.generate_content(model=self.model_name, contents=prompt,
+            config={"system_instruction": system_instruction, "response_mime_type": "application/json", "max_output_tokens": 8192})
+        usage = getattr(response, "usage_metadata", None)
+        return LLMResponse(text=response.text or "", provider="gemini", model=self.model_name,
+            input_tokens=getattr(usage, "prompt_token_count", 0) or 0,
+            output_tokens=getattr(usage, "candidates_token_count", 0) or 0,
+            latency_ms=(time.time()-started)*1000)
+
     def generate_stream(self, prompt: str, system_instruction: Optional[str] = None) -> Iterator[str]:
         if not self.api_key or not self._client:
             raise RuntimeError("GEMINI_API_KEY is not configured or client failed to initialize.")

@@ -1,0 +1,12 @@
+request_body {
+    max_size 25MB
+}
+@backend path /api /api/* /mcp /mcp/* /auth /auth/* /docs /docs/* /openapi.json /health /ready
+handle @backend {
+    reverse_proxy api:8000 {
+        flush_interval -1
+    }
+}
+handle {
+    reverse_proxy web:3000
+}

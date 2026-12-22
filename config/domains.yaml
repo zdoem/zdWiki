@@ -126,7 +126,7 @@ domains:
 
   domain_expert:
     name: "Domain Expertise"
-    description: "Industry-specific rules, regulatory frameworks, and financial workflows."
+    description: "Business rules for accounting, finance, property operations, resident services, procurement, documents, and administration."
     areas:
       - id: "accounting"
         name: "Accounting & Ledger Systems"
@@ -134,3 +134,27 @@ domains:
       - id: "finance"
         name: "Financial Engineering & Operations"
         tags: ["payments", "settlement", "risk-modeling", "amortization", "fx"]
+      - id: "property_management"
+        name: "Property Management"
+        description: "การบริหารโครงการ อาคาร ห้อง สมาชิก ทรัพย์สิน และมิเตอร์"
+        tags: ["property-management"]
+      - id: "resident_services"
+        name: "Resident Services"
+        description: "บริการลูกบ้าน การสื่อสาร พัสดุ การจอง และแบบสอบถาม"
+        tags: ["resident-services"]
+      - id: "procurement"
+        name: "Procurement"
+        description: "ผู้จำหน่าย จัดซื้อ รับวางบิล และวงจรเจ้าหนี้"
+        tags: ["procurement"]
+      - id: "document_management"
+        name: "Document Management"
+        description: "รูปแบบเอกสาร ผู้ลงนาม การส่ง Template และภาษาเอกสาร"
+        tags: ["document-management"]
+      - id: "business_administration"
+        name: "Business Administration"
+        description: "ผู้ใช้ สิทธิ์ การตั้งค่า การเชื่อมต่อ และบริการสนับสนุนระบบ"
+        tags: ["business-administration"]
+      - id: "personal_productivity"
+        name: "Personal Productivity"
+        description: "บันทึกและงานส่วนตัว แยกจากบริการลูกบ้านและบัญชี"
+        tags: ["personal-productivity"]

@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 
 import { useState, useEffect, useCallback } from "react";
 import { 
@@ -108,6 +109,7 @@ export default function LoopsPage() {
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
+      {selectedLoop && <Link className="text-primary underline" href={`/knowledge/${selectedLoop.id}`}>Open evidence, reflection and lesson review</Link>}
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>

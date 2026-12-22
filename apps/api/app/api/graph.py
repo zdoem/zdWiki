@@ -7,6 +7,43 @@ from app.api.deps import get_index_engine
 
 router = APIRouter(prefix="/graph", tags=["Graph"])
 
+@router.get('/events')
+def graph_events(after: Optional[int] = Query(default=None, ge=0), index_engine: SQLiteIndexEngine = Depends(get_index_engine)):
+    """Authenticated short polling; first connection tails rather than replaying history."""
+    import json
+    from fastapi.responses import JSONResponse
+    from contextlib import closing
+    from datetime import datetime, timezone
+    with closing(index_engine.get_connection()) as conn:
+        latest = conn.execute("SELECT COALESCE(MAX(id),0) FROM activities").fetchone()[0]
+        reset = after is not None and after > latest
+        cursor = latest if after is None or reset else after
+        rows = conn.execute("SELECT id, timestamp, details FROM activities WHERE activity_type='graph_event' AND id>? ORDER BY id LIMIT 100", (cursor,)).fetchall()
+        events = [{**json.loads(r['details']), 'id': r['id'], 'timestamp': r['timestamp']} for r in rows]
+        # Latest state per write, independent of the event cursor: no fake pencil when
+        # start+finish occur between polls, and late subscribers can see active writes.
+        states = conn.execute("SELECT id, timestamp, details FROM activities WHERE activity_type='graph_event' ORDER BY id DESC LIMIT 1000").fetchall()
+        writes, seen = [], set()
+        now = datetime.now(timezone.utc)
+        for row in states:
+            event = json.loads(row['details'])
+            operation = event.get('operation_id')
+            if not operation or operation in seen:
+                continue
+            seen.add(operation)
+            stamp = datetime.fromisoformat(row['timestamp']).replace(tzinfo=timezone.utc)
+            age = max(0, (now - stamp).total_seconds())
+            kind = event['kind']
+            if kind == 'knowledge_write_started':
+                state = 'writing' if age < 120 else 'unknown'
+            elif kind in ('knowledge_saved', 'knowledge_write_failed') and age < 8:
+                state = 'saved' if kind == 'knowledge_saved' else 'failed'
+            else:
+                continue
+            writes.append({**event, 'id': row['id'], 'state': state,
+                           'expires_in_ms': max(0, int((8-age)*1000)) if state in ('saved','failed') else None})
+        return JSONResponse({'events': events, 'writes': writes, 'cursor': rows[-1]['id'] if rows else cursor, 'reset': reset}, headers={'Cache-Control': 'no-store'})
+
 class GraphNode(BaseModel):
     id: str
     label: str
@@ -30,6 +67,7 @@ def get_graph_data(
     center_id: Optional[str] = Query(default=None, description="Focus object ID for local context graph"),
     hops: int = Query(default=1, ge=1, le=3, description="Expansion radius"),
     type_filter: Optional[KnowledgeType] = Query(default=None),
+    include_ids: List[str] = Query(default=[]),
     index_engine: SQLiteIndexEngine = Depends(get_index_engine)
 ):
     conn = index_engine.get_connection()
@@ -60,6 +98,9 @@ def get_graph_data(
             cursor = conn.execute("SELECT id FROM objects LIMIT 100")
             visited_ids = {row["id"] for row in cursor.fetchall()}
 
+        # Include event targets even when outside the focused graph/global cap.
+        # The explorer displays three simultaneous events, each with up to 20 targets.
+        visited_ids.update(include_ids[:60])
         if not visited_ids:
             return GraphData(center_id=center_id, nodes=[], edges=[])
 

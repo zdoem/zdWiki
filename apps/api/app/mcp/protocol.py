@@ -1,10 +1,11 @@
+from app import __version__
 from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel, Field
 
 # MCP Protocol Version Constants
 MCP_PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "zdwiki-mcp"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = __version__
 
 class JSONRPCRequest(BaseModel):
     jsonrpc: str = "2.0"

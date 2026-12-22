@@ -11,7 +11,8 @@ _repo = MarkdownKnowledgeRepository(settings.knowledge_dir)
 _index_engine = SQLiteIndexEngine(settings.db_path)
 _search_engine = SQLiteFTSSearchEngine(_index_engine)
 _linter = KnowledgeLinter(settings.knowledge_dir)
-_llm_provider = GeminiProvider()
+from app.providers import get_llm_provider as build_llm_provider
+_llm_provider = build_llm_provider()
 
 def get_repository() -> KnowledgeRepository:
     return _repo

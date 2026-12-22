@@ -1,3 +1,16 @@
+FTS_DDL = """
+CREATE VIRTUAL TABLE IF NOT EXISTS objects_fts USING fts5(
+    id UNINDEXED,
+    title,
+    aliases,
+    summary,
+    body,
+    tags,
+    domains,
+    tokenize = "porter unicode61 categories 'L* N* Co M*'"
+);
+"""
+
 DDL_STATEMENTS = """
 -- Core Objects Table
 CREATE TABLE IF NOT EXISTS objects (
@@ -92,16 +105,9 @@ CREATE TABLE IF NOT EXISTS llm_usage (
     timestamp TEXT DEFAULT CURRENT_TIMESTAMP
 );
 
--- FTS5 Full Text Search Virtual Table
-CREATE VIRTUAL TABLE IF NOT EXISTS objects_fts USING fts5(
-    id UNINDEXED,
-    title,
-    aliases,
-    summary,
-    body,
-    tags,
-    domains,
-    tokenize = 'porter unicode61'
+CREATE TABLE IF NOT EXISTS search_index_metadata (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
 );
 
 -- Indexes for fast filtering
@@ -110,4 +116,4 @@ CREATE INDEX IF NOT EXISTS idx_relations_source ON relations(source_id);
 CREATE INDEX IF NOT EXISTS idx_relations_target ON relations(target_id);
 CREATE INDEX IF NOT EXISTS idx_tags_tag ON tags(tag);
 CREATE INDEX IF NOT EXISTS idx_domains_domain ON domains(domain);
-"""
+""" + FTS_DDL

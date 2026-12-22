@@ -3,8 +3,13 @@ name: zdWiki CI
 on:
   push:
     branches: [main, master]
+    tags: ['v*']
   pull_request:
     branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   backend-checks:
@@ -19,10 +24,13 @@ jobs:
           python-version: '3.10'
           cache: 'pip'
 
+      - name: Check release privacy and sample inventory
+        run: python deploy/check_release.py
+
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r apps/api/requirements.txt
+          pip install -r apps/api/requirements.lock.txt
 
       - name: Validate Knowledge Schema & Lint
         run: |
@@ -30,7 +38,7 @@ jobs:
 
       - name: Run Pytest Suite
         run: |
-          PYTHONPATH=apps/api pytest apps/api/tests -v
+          PYTHONPATH=apps/api pytest apps/api/tests deploy/test_vault.py -v
 
   frontend-checks:
     name: Frontend Build & Typecheck
@@ -38,12 +46,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Node.js 20
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
-          cache-dependency-path: apps/web/package.json
+          cache-dependency-path: apps/web/package-lock.json
 
       - name: Install Frontend dependencies
         working-directory: apps/web
@@ -52,3 +60,95 @@ jobs:
       - name: Build Next.js Web App
         working-directory: apps/web
         run: npm run build
+
+      - name: Test frontend
+        working-directory: apps/web
+        run: npm test
+
+      - name: Audit runtime dependencies
+        working-directory: apps/web
+        run: npm audit --omit=dev --audit-level=high
+
+  containers:
+    needs: [backend-checks, frontend-checks]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: pip install -r apps/api/requirements.lock.txt
+      - name: Prepare isolated smoke credentials
+        run: python deploy/manage_tokens.py --directory var/smoke-secrets --name smoke-reader --role read
+      - name: Build and start containers
+        run: docker compose -p zdwiki-smoke -f deploy/compose.smoke.yml up -d --build --wait --wait-timeout 180
+      - name: Test HTTP MCP with official client
+        run: python deploy/smoke.py --url http://127.0.0.1:18080 --token-file var/smoke-secrets/smoke-reader.token
+      - name: Test Thai search offline in read-only API image
+        run: |
+          docker run --rm --read-only --network none --tmpfs /tmp \
+            -e ZDWIKI_KNOWLEDGE_DIR=/tmp/knowledge -e ZDWIKI_RAW_DIR=/tmp/knowledge/raw \
+            -e ZDWIKI_DB_PATH=/tmp/default.db \
+            --mount type=bind,src="$PWD/apps/api/tests/test_thai_search.py",dst=/app/test_thai_search.py,readonly \
+            zdwiki-api:smoke python -m pytest /app/test_thai_search.py -q -p no:cacheprovider
+      - name: Verify persistence across restart
+        run: |
+          docker compose -p zdwiki-smoke -f deploy/compose.smoke.yml exec -T api python -c "from pathlib import Path; Path('/data/knowledge/persistence-check').write_text('retained')"
+          docker compose -p zdwiki-smoke -f deploy/compose.smoke.yml restart api
+          docker compose -p zdwiki-smoke -f deploy/compose.smoke.yml up -d --wait --wait-timeout 120
+          docker compose -p zdwiki-smoke -f deploy/compose.smoke.yml exec -T api python -c "from pathlib import Path; assert Path('/data/knowledge/persistence-check').read_text() == 'retained'"
+      - name: Save tested images for release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: docker save zdwiki-api:smoke zdwiki-web:smoke | gzip > images.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: tested-images
+          path: images.tar.gz
+          retention-days: 1
+      - name: Stop smoke deployment
+        if: always()
+        run: docker compose -p zdwiki-smoke -f deploy/compose.smoke.yml down -v
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: containers
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-images
+      - name: Publish the tested images to GHCR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_USER: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+          VERSION: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][a-zA-Z0-9.-]+)?$ ]]
+          owner="${OWNER,,}"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GH_USER" --password-stdin
+          gunzip -c images.tar.gz | docker load
+          for component in api web; do
+            image="ghcr.io/$owner/zdwiki-$component"
+            docker tag "zdwiki-$component:smoke" "$image:$VERSION"
+            docker tag "zdwiki-$component:smoke" "$image:sha-$GITHUB_SHA"
+            docker push "$image:$VERSION"
+            docker push "$image:sha-$GITHUB_SHA"
+            docker image inspect "$image:$VERSION" --format '{{index .RepoDigests 0}}' >> image-digests.txt
+          done
+          docker logout ghcr.io
+      - name: Package deployment files
+        run: tar -czf zdwiki-deploy.tar.gz deploy/compose.deploy.yml deploy/Caddyfile deploy/Caddyfile.ip deploy/routes.caddy deploy/ubuntu-ip.md deploy/.env.example deploy/manage_tokens.py deploy/vault.py deploy/smoke.py deploy/README.md image-digests.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zdwiki-deployment
+          path: |
+            zdwiki-deploy.tar.gz
+            image-digests.txt

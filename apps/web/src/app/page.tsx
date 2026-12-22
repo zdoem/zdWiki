@@ -5,7 +5,8 @@ import dynamic from "next/dynamic";
 import { ConsoleProvider, useConsole, ConsoleView } from "@/store/consoleStore";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ThemeToggle } from "@/components/ThemeToggle";
-import { DOMAIN_CATEGORIES } from "@/lib/domains";
+import { Wordmark } from "@/components/Wordmark";
+import { DOMAIN_CATEGORIES, countDomains } from "@/lib/domains";
 import { DashboardView } from "@/views/DashboardView";
 import { DomainsView } from "@/views/DomainsView";
 import { KnowledgeView } from "@/views/KnowledgeView";
@@ -77,41 +78,7 @@ const ConsoleMain: React.FC = () => {
 
   const isSpace = theme === "space-hud";
 
-  // Calculate live domain counts
-  const domainCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    DOMAIN_CATEGORIES.forEach((cat) => {
-      const catAreaIds = new Set(cat.areas.map((a) => a.id.toLowerCase()));
-      const catAreaTags = new Set(cat.areas.flatMap((a) => a.tags.map((t) => t.toLowerCase())));
-
-      const matching = knowledgeList.filter((k) => {
-        const itemDomains = k.domains.map((d) => d.toLowerCase());
-        const itemTags = k.tags.map((t) => t.toLowerCase());
-        return (
-          itemDomains.includes(cat.id.toLowerCase()) ||
-          itemDomains.includes(cat.name.toLowerCase()) ||
-          itemDomains.some((d) => catAreaIds.has(d)) ||
-          itemTags.some((t) => catAreaTags.has(t))
-        );
-      });
-      counts[cat.id] = matching.length;
-
-      cat.areas.forEach((area) => {
-        const areaTags = new Set(area.tags.map((t) => t.toLowerCase()));
-        const areaMatching = knowledgeList.filter((k) => {
-          const itemDomains = k.domains.map((d) => d.toLowerCase());
-          const itemTags = k.tags.map((t) => t.toLowerCase());
-          return (
-            itemDomains.includes(area.id.toLowerCase()) ||
-            itemDomains.includes(area.name.toLowerCase()) ||
-            itemTags.some((t) => areaTags.has(t))
-          );
-        });
-        counts[area.id] = areaMatching.length;
-      });
-    });
-    return counts;
-  }, [knowledgeList]);
+  const domainCounts = useMemo(() => countDomains(knowledgeList), [knowledgeList]);
 
   // Calculate real counts from stats or knowledgeList
   const counts = useMemo(() => {
@@ -239,9 +206,7 @@ const ConsoleMain: React.FC = () => {
               </div>
               <div>
                 <div className="flex items-center gap-1.5">
-                  <span className={`font-bold text-base text-textMain tracking-tight ${isSpace ? "font-heading uppercase" : "font-heading"}`}>
-                    zdWiki
-                  </span>
+                  <Wordmark className={`font-bold text-base text-textMain tracking-tight ${isSpace ? "font-heading uppercase" : "font-heading"}`} />
                   <span
                     className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded border ${
                       isSpace
@@ -249,7 +214,7 @@ const ConsoleMain: React.FC = () => {
                         : "bg-brass/10 text-brass border-brass/25"
                     }`}
                   >
-                    {isSpace ? "HUD" : "v1.0"}
+                    {isSpace ? "HUD" : "v1.1.0"}
                   </span>
                 </div>
                 <div className="text-[10px] font-mono text-[var(--sidebar-muted)] flex items-center gap-1">

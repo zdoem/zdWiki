@@ -2,8 +2,11 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import { useConsole } from "@/store/consoleStore";
-import { fetchGraph, GraphData } from "@/lib/api";
+import { GraphData, apiFetch, getApiBase, searchKnowledge } from "@/lib/api";
+import { useLiveGraph, eventLabel } from '@/lib/useLiveGraph';
 import { GraphView } from "@/components/GraphView";
+import { Graph3DView } from '@/components/Graph3DView';
+import { LiveWriteStatus } from '@/components/LiveWriteStatus';
 import { Badge, Button } from "@/components/ui";
 import { IconGraph, IconAllObjects } from "@/components/icons";
 
@@ -14,8 +17,31 @@ export const GraphViewTab: React.FC = () => {
   const [graphData, setGraphData] = useState<GraphData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
+  const [threeD, setThreeD] = useState(true);
+  const [query, setQuery] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [searchMessage, setSearchMessage] = useState("");
+  const live = useLiveGraph();
+  const latestEventId = live.events.at(-1)?.id;
+  const liveIds = Array.from(new Set(live.events.slice(-3).flatMap(event => event.object_ids)));
+  const liveIdsKey = JSON.stringify(liveIds);
 
   const isAllMode = !centerId || centerId === "ALL";
+
+  async function searchFromGraph(event: React.FormEvent) {
+    event.preventDefault();
+    if (!query.trim() || searching || !live.connected) return;
+    setSearching(true);
+    setSearchMessage("");
+    try {
+      const results = await searchKnowledge(query.trim());
+      setSearchMessage(`พบ ${results.length} รายการ`);
+    } catch {
+      setSearchMessage("ค้นหาไม่สำเร็จ ลองอีกครั้ง");
+    } finally {
+      setSearching(false);
+    }
+  }
 
   useEffect(() => {
     if (selectedId) {
@@ -24,13 +50,18 @@ export const GraphViewTab: React.FC = () => {
   }, [selectedId]);
 
   useEffect(() => {
+    let cancelled = false;
     setIsLoading(true);
     const targetId = isAllMode ? undefined : centerId;
-    fetchGraph(targetId, hops)
-      .then((data) => setGraphData(data))
+    const params = new URLSearchParams({hops: String(hops)});
+    if (targetId) params.set('center_id', targetId);
+    for (const id of JSON.parse(liveIdsKey)) params.append('include_ids', id);
+    apiFetch(`${getApiBase()}/graph?${params}`).then(response => { if (!response.ok) throw new Error('Graph unavailable'); return response.json(); })
+      .then((data) => { if (!cancelled) setGraphData(data); })
       .catch((e) => console.error("Could not fetch graph:", e))
-      .finally(() => setIsLoading(false));
-  }, [centerId, hops, isAllMode]);
+      .finally(() => { if (!cancelled) setIsLoading(false); });
+    return () => { cancelled = true; };
+  }, [centerId, hops, isAllMode, latestEventId, liveIdsKey]);
 
   const filteredKnowledge = useMemo(() => {
     if (!searchTerm.trim()) return knowledgeList.slice(0, 30);
@@ -91,6 +122,11 @@ export const GraphViewTab: React.FC = () => {
 
           {/* Right: Controls */}
           <div className="flex flex-wrap items-center gap-2.5">
+            <div role="group" aria-label="มุมมองกราฟ" className="flex gap-1 text-xs">
+              {(['3D ลูกโลก', '2D'] as const).map((label, index) =>
+                <button key={label} aria-pressed={threeD === (index === 0)} onClick={()=>setThreeD(index === 0)}
+                  className="rounded border px-3 py-1.5 aria-pressed:border-cyan-500 aria-pressed:bg-cyan-900/40">{label}</button>)}
+            </div>
             {/* View All Toggle Button */}
             <button
               onClick={() => {
@@ -202,8 +238,21 @@ export const GraphViewTab: React.FC = () => {
       </div>
 
       {/* ─── Graph Canvas ─── */}
+      <div className="shrink-0 rounded border border-hairline px-3 py-2 text-xs" aria-label="Live graph activity">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <LiveWriteStatus connected={live.connected} status={live.status} writes={live.writes} />
+          <form onSubmit={searchFromGraph} className="flex flex-wrap items-center gap-2">
+            <input aria-label="ค้นหาในคลังความรู้" placeholder="ค้นหาในคลังความรู้…" value={query} onChange={e=>{setQuery(e.target.value);setSearchMessage("");}}
+              className="rounded border border-hairline bg-surface px-2 py-1" />
+            <button disabled={!query.trim() || searching || !live.connected} className="rounded border px-2 py-1 disabled:opacity-50">{searching ? 'กำลังค้นหา…' : 'ค้นหา'}</button>
+            <span role="status">{searchMessage}</span>
+          </form>
+        </div>
+        {live.events.length === 0 && <div>รอเหตุการณ์ใหม่: บันทึก ค้นหา หรือเรียก MCP</div>}
+        {live.events.slice(-3).map(event => <div key={event.id} data-event-id={event.id}>{`#${event.id} ${eventLabel(event)} · ${event.channel} · ${event.outcome} · ${event.object_ids.length} objects`}</div>)}
+      </div>
       <div className="flex-1 w-full relative min-h-[500px]">
-        {isLoading ? (
+        {isLoading && !graphData ? (
           <div
             className="w-full h-full flex flex-col items-center justify-center rounded-xl border border-hairline gap-4"
             style={{
@@ -225,7 +274,8 @@ export const GraphViewTab: React.FC = () => {
             </div>
           </div>
         ) : graphData ? (
-          <GraphView graphData={graphData} onNodeClick={(nodeId) => openDetail(nodeId)} />
+          threeD ? <Graph3DView graphData={graphData} liveEvents={live.events} onNodeClick={openDetail} /> :
+          <GraphView graphData={graphData} liveEvents={live.events} onNodeClick={(nodeId) => openDetail(nodeId)} />
         ) : (
           <div
             className="w-full h-full flex items-center justify-center text-textDim font-mono rounded-xl border border-hairline"

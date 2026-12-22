@@ -1,5 +1,6 @@
 import json
 import hashlib
+from app import __version__
 from typing import Dict, Any, List, Optional
 from datetime import datetime
 
@@ -25,6 +26,8 @@ def _create_text_result(data: Any, is_error: bool = False) -> CallToolResult:
 # Tool Definitions Catalog
 # -------------------------------------------------------------
 TOOL_DEFINITIONS: List[ToolDefinition] = [
+    ToolDefinition(name="compile_source", description="Compile a source into reviewable proposals; semantic mode invokes one bounded LLM call.",inputSchema={"type":"object","required":["source_id"],"properties":{"source_id":{"type":"string"},"mode":{"type":"string","enum":["deterministic","semantic"]}}}),
+    ToolDefinition(name="learning_operation", description="Run evidence-gated learning operations. Data includes actor attribution; see workflow API for required fields.", inputSchema={"type":"object","required":["operation","id","data"],"properties":{"operation":{"type":"string","enum":["stage","test-results","verification","reflections","reuse","lesson-proposals","approve","reject"]},"id":{"type":"string"},"data":{"type":"object"}}}, annotations={"readOnlyHint":False}),
     ToolDefinition(
         name="zdwiki_status",
         description="Returns concise system, index, and knowledge status for zdWiki. Never exposes secrets.",
@@ -218,11 +221,17 @@ TOOL_DEFINITIONS: List[ToolDefinition] = [
         description="Records formal verification evidence confirming all acceptance criteria are met.",
         inputSchema={
             "type": "object",
-            "required": ["loop_id", "acceptance_criteria", "evidence"],
+            "required": ["loop_id", "acceptance_criteria", "evidence", "method", "work_kind", "outcomes"],
             "properties": {
                 "loop_id": {"type": "string", "description": "Loop ID"},
                 "acceptance_criteria": {"type": "string", "description": "Summary of fulfilled criteria"},
                 "evidence": {"type": "string", "description": "Proof of verification (test pass report, curl verification, etc.)"},
+                "method": {"type":"string","enum":["automated_test","review"]},
+                "work_kind": {"type":"string","enum":["code","analysis"]},
+                "outcomes": {"type":"array","items":{"type":"object"}},
+                "review_method": {"type":"string"},
+                "references": {"type":"array","items":{"type":"string"}},
+                "limitations": {"type":"string"},
                 "verified_by": {"type": "string", "description": "Agent or developer identifier", "default": "agent"}
             }
         }
@@ -279,13 +288,8 @@ TOOL_DEFINITIONS: List[ToolDefinition] = [
 # -------------------------------------------------------------
 
 def handle_zdwiki_status(args: Dict[str, Any], read_only: bool = False) -> CallToolResult:
-    repo = MarkdownKnowledgeRepository(settings.knowledge_dir)
-    total_objs = len(repo.list_all())
-    sources = len(repo.list_all(type_filter=KnowledgeType.SOURCE))
-    loops = len(repo.list_all(type_filter=KnowledgeType.ENGINEERING_LOOP))
-    bugs = len(repo.list_all(type_filter=KnowledgeType.BUG))
-    tests = len(repo.list_all(type_filter=KnowledgeType.TEST))
-
+    from app.bootstrap import status_counts
+    counts, indexed = status_counts()
     db_exists = settings.db_path.exists()
     db_size = f"{settings.db_path.stat().st_size / 1024:.1f} KB" if db_exists else "0 KB"
 
@@ -293,18 +297,18 @@ def handle_zdwiki_status(args: Dict[str, Any], read_only: bool = False) -> CallT
     llm_name = "Gemini (Active)" if settings.gemini_api_key else "Mock Provider (Offline/CI)"
 
     return _create_text_result({
-        "zdwiki_version": "1.0.0",
+        "zdwiki_version": __version__,
         "mcp_protocol_version": "2024-11-05",
         "schema_version": "1.0",
         "read_only_mode": read_only,
         "knowledge_root": str(settings.knowledge_dir),
-        "total_objects": total_objs,
-        "total_sources": sources,
-        "total_loops": loops,
-        "total_bugs": bugs,
-        "total_tests": tests,
+        "total_objects": sum(counts.values()),
+        "total_sources": counts.get("source", 0),
+        "total_loops": counts.get("engineering_loop", 0),
+        "total_bugs": counts.get("bug", 0),
+        "total_tests": counts.get("test", 0),
         "index_engine": "SQLite FTS5",
-        "index_status": "ready" if db_exists else "missing",
+        "index_status": "ready" if indexed else ("unavailable" if db_exists else "missing"),
         "database_size": db_size,
         "project_context": ctx.model_dump() if ctx else None,
         "llm_provider": llm_name
@@ -516,31 +520,10 @@ def handle_start_loop(args: Dict[str, Any], read_only: bool = False) -> CallTool
     if not title or not goal:
         return _create_text_result({"error": "Title and goal are required", "code": "INVALID_ARGUMENT"}, is_error=True)
 
-    repo = MarkdownKnowledgeRepository(settings.knowledge_dir)
-    engine = SQLiteIndexEngine(settings.db_path)
-
-    loop_id = f"loop-{datetime.utcnow().strftime('%Y%m%d-%H%M%S')}"
-    now_str = datetime.utcnow().isoformat()
-
-    loop_obj = KnowledgeObject(
-        id=loop_id,
-        type=KnowledgeType.ENGINEERING_LOOP,
-        title=title,
-        summary=goal,
-        status="in_progress",
-        created_at=now_str,
-        updated_at=now_str,
-        relations={"related_to": related} if related else {},
-        body=(
-            f"## Goal\n{goal}\n\n"
-            f"## Stages\nCurrent Stage: `goal`\n\n"
-            f"## Verified Lessons\nPending loop verification.\n"
-        )
-    )
-
-    repo.save(loop_obj)
-    engine.index_object(loop_obj)
-    engine.log_activity("loop_started", target_id=loop_id, details=f"Started loop {title} via MCP")
+    from uuid import uuid4
+    from app.bootstrap import learning_service
+    loop_id = "loop-" + uuid4().hex[:16]
+    learning_service().create(loop_id,title,goal,related)
 
     return _create_text_result({
         "status": "success",
@@ -561,138 +544,29 @@ def handle_get_loop(args: Dict[str, Any]) -> CallToolResult:
 
     return _create_text_result(loop.model_dump())
 
-def handle_update_loop(args: Dict[str, Any], read_only: bool = False) -> CallToolResult:
+def _learning(operation, args, read_only=False):
     if read_only:
-        return _create_text_result({"error": "Cannot mutate loop in read-only mode", "code": "PERMISSION_DENIED"}, is_error=True)
+        return _create_text_result({"code":"PERMISSION_DENIED","error":"Read-only mode"},is_error=True)
+    from app.bootstrap import learning_service
+    from app.application.learning import WorkflowError
+    data=dict(args)
+    data.setdefault("actor",data.get("verified_by","agent"))
+    try:
+        result=learning_service().execute(operation,args.get("id") or args.get("loop_id"),data)
+        return _create_text_result(result)
+    except WorkflowError as exc:
+        return _create_text_result({"code":str(exc.status),"error":str(exc)},is_error=True)
 
-    lid = args.get("id")
-    stage = args.get("stage")
-    status = args.get("status", "completed")
-    note = args.get("note", "")
-    evidence = args.get("evidence", "")
-
-    if not lid or not stage:
-        return _create_text_result({"error": "ID and stage are required", "code": "INVALID_ARGUMENT"}, is_error=True)
-
-    repo = MarkdownKnowledgeRepository(settings.knowledge_dir)
-    engine = SQLiteIndexEngine(settings.db_path)
-
-    loop = repo.get(lid)
-    if not loop or loop.type != KnowledgeType.ENGINEERING_LOOP:
-        return _create_text_result({"error": f"Loop '{lid}' not found", "code": "NOT_FOUND"}, is_error=True)
-
-    now_str = datetime.utcnow().isoformat()
-    loop.updated_at = now_str
-
-    stage_entry = f"\n### Stage: `{stage}` ({status.upper()}) - {now_str}\n"
-    if note:
-        stage_entry += f"- **Notes**: {note}\n"
-    if evidence:
-        stage_entry += f"- **Evidence**: `{evidence}`\n"
-
-    loop.body += stage_entry
-    repo.save(loop)
-    engine.index_object(loop)
-    engine.log_activity("loop_stage_update", target_id=lid, details=f"Updated {lid} to {stage}:{status} via MCP")
-
-    return _create_text_result({
-        "status": "success",
-        "loop_id": lid,
-        "stage": stage,
-        "stage_status": status
-    })
-
-def handle_record_test_result(args: Dict[str, Any], read_only: bool = False) -> CallToolResult:
-    if read_only:
-        return _create_text_result({"error": "Cannot mutate in read-only mode", "code": "PERMISSION_DENIED"}, is_error=True)
-
-    loop_id = args.get("loop_id")
-    result = args.get("result", "passed")
-    command = args.get("command", "")
-    summary = args.get("summary", "")
-    evidence = args.get("evidence", "")
-
-    return handle_update_loop({
-        "id": loop_id,
-        "stage": "test",
-        "status": "completed" if result == "passed" else "failed",
-        "note": f"Test Execution: {summary} (Result: {result.upper()})",
-        "evidence": f"Command: `{command}`\nEvidence: {evidence}"
-    }, read_only=read_only)
-
-def handle_record_verification(args: Dict[str, Any], read_only: bool = False) -> CallToolResult:
-    if read_only:
-        return _create_text_result({"error": "Cannot mutate in read-only mode", "code": "PERMISSION_DENIED"}, is_error=True)
-
-    loop_id = args.get("loop_id")
-    criteria = args.get("acceptance_criteria", "")
-    evidence = args.get("evidence", "")
-    verified_by = args.get("verified_by", "agent")
-
-    return handle_update_loop({
-        "id": loop_id,
-        "stage": "verify",
-        "status": "completed",
-        "note": f"Formal Verification fulfilled: {criteria} (Verified by: {verified_by})",
-        "evidence": evidence
-    }, read_only=read_only)
-
-def handle_propose_lesson(args: Dict[str, Any], read_only: bool = False) -> CallToolResult:
-    if read_only:
-        return _create_text_result({"error": "Cannot propose lesson in read-only mode", "code": "PERMISSION_DENIED"}, is_error=True)
-
-    loop_id = args.get("loop_id")
-    title = args.get("title")
-    summary = args.get("summary")
-    ltype = args.get("type", "debug_playbook")
-    domain = args.get("domain", "backend")
-
-    if not loop_id or not title or not summary:
-        return _create_text_result({"error": "loop_id, title, and summary are required", "code": "INVALID_ARGUMENT"}, is_error=True)
-
-    repo = MarkdownKnowledgeRepository(settings.knowledge_dir)
-    loop = repo.get(loop_id)
-    if not loop:
-        return _create_text_result({"error": f"Loop '{loop_id}' not found", "code": "NOT_FOUND"}, is_error=True)
-
-    draft_id = f"{ltype[:4]}-{title.lower().replace(' ', '-')}"
-    draft_content = f"""---
-id: {draft_id}
-type: {ltype}
-title: {title}
-summary: {summary}
-domains:
-  - {domain}
-tags:
-  - verified-lesson
-  - {loop_id}
-lifecycle_status: current
-knowledge_stability: stable
-verification_status: verified
-relations:
-  derived_from:
-    - {loop_id}
----
-
-# {title}
-
-## Problem & Context
-Synthesized from verified Engineering Loop `{loop_id}`.
-
-## Verified Resolution
-{summary}
-
-## Diagnostic Evidence
-Recorded during loop execution.
-"""
-    return _create_text_result({
-        "status": "proposal_generated",
-        "loop_id": loop_id,
-        "draft_id": draft_id,
-        "draft_markdown": draft_content,
-        "requires_human_approval": True,
-        "instructions": "To persist into canonical wiki, review and save Markdown into knowledge/wiki/ and rebuild index."
-    })
+def handle_update_loop(args, read_only=False):
+    return _learning("stage",args,read_only)
+def handle_record_test_result(args, read_only=False):
+    return _learning("test-results",args,read_only)
+def handle_record_verification(args, read_only=False):
+    return _learning("verification",args,read_only)
+def handle_propose_lesson(args, read_only=False):
+    return _learning("lesson-proposals",args,read_only)
+def handle_learning_operation(args, read_only=False):
+    return _learning(args.get("operation"), {**args.get("data",{}),"id":args.get("id")},read_only)
 
 def handle_knowledge_health(args: Dict[str, Any]) -> CallToolResult:
     linter = KnowledgeLinter(settings.knowledge_dir)
@@ -748,6 +622,16 @@ def handle_ask_zdwiki(args: Dict[str, Any]) -> CallToolResult:
 
     return _create_text_result(resp.model_dump())
 
+def handle_compile_source(args,read_only=False):
+    if read_only:
+        return _create_text_result({"error":"Read-only mode","code":"PERMISSION_DENIED"},is_error=True)
+    from app.bootstrap import compile_service
+    from app.application.learning import WorkflowError
+    try:
+        return _create_text_result([p.model_dump(mode="json") for p in compile_service().compile(args.get("source_id"),args.get("mode","deterministic"))])
+    except WorkflowError as exc:
+        return _create_text_result({"error":str(exc),"code":str(exc.status)},is_error=True)
+
 # Dispatch table
 TOOL_HANDLERS = {
     "zdwiki_status": handle_zdwiki_status,
@@ -764,6 +648,8 @@ TOOL_HANDLERS = {
     "start_loop": handle_start_loop,
     "get_loop": handle_get_loop,
     "update_loop": handle_update_loop,
+    "learning_operation": handle_learning_operation,
+    "compile_source": handle_compile_source,
     "record_test_result": handle_record_test_result,
     "record_verification": handle_record_verification,
     "propose_lesson": handle_propose_lesson,
@@ -773,6 +659,32 @@ TOOL_HANDLERS = {
 }
 
 def execute_tool(name: str, arguments: Dict[str, Any], read_only: bool = False) -> CallToolResult:
+    from app.application.graph_events import channel, emit
+    marker = channel.set('mcp')
+    try:
+        result = _execute_tool(name, arguments, read_only)
+        ids = []
+        if not result.isError:
+            try:
+                payload = json.loads(result.content[0].text)
+                if isinstance(payload, dict):
+                    for key in ('results', 'knowledge_objects', 'nodes'):
+                        ids.extend(x['id'] for x in payload.get(key, []) if isinstance(x, dict) and isinstance(x.get('id'), str))
+                    for key in ('id', 'object_id', 'center_id'):
+                        if isinstance(payload.get(key), str):
+                            ids.append(payload[key])
+            except (ValueError, IndexError, AttributeError, TypeError):
+                pass
+        if name in TOOL_HANDLERS:
+            try:
+                emit(SQLiteIndexEngine(settings.db_path), 'mcp_called', ids, tool=name, outcome='error' if result.isError else 'success')
+            except Exception:
+                pass
+        return result
+    finally:
+        channel.reset(marker)
+
+def _execute_tool(name: str, arguments: Dict[str, Any], read_only: bool = False) -> CallToolResult:
     handler = TOOL_HANDLERS.get(name)
     if not handler:
         return _create_text_result({"error": f"Tool '{name}' not found", "code": "NOT_FOUND"}, is_error=True)

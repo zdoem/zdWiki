@@ -4,7 +4,7 @@ import React, { useState, useEffect } from "react";
 import { useConsole } from "@/store/consoleStore";
 import { Panel, Card, Button, Badge } from "@/components/ui";
 import { IconDiagnostics, IconRefresh, IconCheck, IconConsole } from "@/components/icons";
-import { rebuildIndex, getApiBase } from "@/lib/api";
+import { rebuildIndex, getApiBase, apiFetch } from "@/lib/api";
 
 interface SystemDiagnosticCheck {
   id: string;
@@ -30,7 +30,7 @@ export const DiagnosticsView: React.FC = () => {
     try {
       // 1. API Health check
       const apiStart = performance.now();
-      const res = await fetch(`${getApiBase()}/stats`, { cache: "no-store" });
+      const res = await apiFetch(`${getApiBase()}/stats`, { cache: "no-store" });
       const apiLatency = Math.round(performance.now() - apiStart);
       const apiHealthy = res.ok;
       const statsJson = apiHealthy ? await res.json() : null;

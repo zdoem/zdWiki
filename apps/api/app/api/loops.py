@@ -1,90 +1,50 @@
-from fastapi import APIRouter, Depends, HTTPException, Body
-from typing import List, Optional, Dict, Any
-from datetime import datetime
-from app.models.loop import EngineeringLoop, LoopStage, StageRecord
-from app.models.knowledge import KnowledgeObject, KnowledgeType
-from app.core.repository import KnowledgeRepository
-from app.index.sqlite_engine import SQLiteIndexEngine
+from typing import Any, Dict
+from fastapi import APIRouter, Depends, Body, HTTPException
+from app.models.loop import EngineeringLoop
+from app.models.knowledge import KnowledgeType
 from app.api.deps import get_repository, get_index_engine
+from app.core.proposals import ProposalRepository
+from app.application.learning import LearningService, WorkflowError, revision, has_verification
+from app.config import settings
 
 router = APIRouter(prefix="/loops", tags=["Engineering Loops"])
 
-@router.get("", response_model=List[Dict[str, Any]])
-def list_loops(repo: KnowledgeRepository = Depends(get_repository)):
-    objs = repo.list_all(type_filter=KnowledgeType.ENGINEERING_LOOP)
-    results = []
-    for o in objs:
-        results.append({
-            "id": o.id,
-            "title": o.title,
-            "summary": o.summary,
-            "status": o.status,
-            "file_path": o.file_path,
-            "updated_at": o.updated_at
-        })
-    return results
+def get_learning_service(repo=Depends(get_repository), index=Depends(get_index_engine)):
+    return LearningService(repo,index,ProposalRepository(settings.knowledge_dir))
 
-@router.get("/{id}", response_model=Dict[str, Any])
-def get_loop(id: str, repo: KnowledgeRepository = Depends(get_repository)):
-    obj = repo.get(id)
-    if not obj or obj.type != KnowledgeType.ENGINEERING_LOOP:
-        raise HTTPException(status_code=404, detail=f"Engineering loop '{id}' not found")
-    return obj.model_dump()
+def invoke(service, operation, id, data):
+    try:
+        return service.execute(operation,id,data)
+    except WorkflowError as exc:
+        raise HTTPException(exc.status, detail={"code":str(exc.status),"message":str(exc)})
 
-@router.post("", response_model=Dict[str, Any])
-def create_loop(
-    loop: EngineeringLoop,
-    repo: KnowledgeRepository = Depends(get_repository),
-    index_engine: SQLiteIndexEngine = Depends(get_index_engine)
-):
-    now_str = datetime.utcnow().isoformat()
-    loop_obj = KnowledgeObject(
-        id=loop.id,
-        type=KnowledgeType.ENGINEERING_LOOP,
-        title=loop.title,
-        summary=loop.goal,
-        status=loop.status,
-        created_at=now_str,
-        updated_at=now_str,
-        relations={"related_to": loop.related} if loop.related else {},
-        body=f"## Goal\n{loop.goal}\n\n## Stages\nCurrent: {loop.current_stage.value}\n\n## Lessons Learned\n{loop.lessons or 'None yet.'}"
-    )
-    repo.save(loop_obj)
-    index_engine.index_object(loop_obj)
-    index_engine.log_activity("loop_started", target_id=loop.id, details=f"Started loop {loop.title}")
-    return {"status": "success", "id": loop.id}
+@router.get("")
+def list_loops(repo=Depends(get_repository)):
+    return [{**o.model_dump(mode="json"),"goal":o.summary,"current_stage":o.workflow.get("current_stage","goal"),
+             "revision":revision(o),"verification_current":has_verification(o)} for o in repo.list_all(type_filter=KnowledgeType.ENGINEERING_LOOP)]
 
-@router.patch("/{id}/stage", response_model=Dict[str, Any])
-def update_loop_stage(
-    id: str,
-    stage: LoopStage = Body(..., embed=True),
-    status: str = Body(default="in_progress", embed=True),
-    notes: Optional[str] = Body(default="", embed=True),
-    evidence: Optional[str] = Body(default="", embed=True),
-    lessons: Optional[str] = Body(default="", embed=True),
-    repo: KnowledgeRepository = Depends(get_repository),
-    index_engine: SQLiteIndexEngine = Depends(get_index_engine)
-):
-    obj = repo.get(id)
-    if not obj or obj.type != KnowledgeType.ENGINEERING_LOOP:
-        raise HTTPException(status_code=404, detail=f"Engineering loop '{id}' not found")
+@router.get("/{id}")
+def get_loop(id:str, service=Depends(get_learning_service)):
+    try:
+        obj=service.get_loop(id)
+        return {**obj.model_dump(mode="json"),"revision":revision(obj),"verification_current":has_verification(obj)}
+    except WorkflowError as exc:
+        raise HTTPException(exc.status,str(exc))
 
-    now_str = datetime.utcnow().isoformat()
-    obj.status = status
-    obj.updated_at = now_str
-    
-    # Append stage record to body
-    stage_header = f"\n\n### Stage: {stage.value.upper()} [{status}] ({now_str})\n"
-    if notes:
-        stage_header += f"- **Notes**: {notes}\n"
-    if evidence:
-        stage_header += f"- **Evidence**: {evidence}\n"
-    if lessons:
-        stage_header += f"- **Lessons**: {lessons}\n"
-        
-    obj.body += stage_header
-    repo.save(obj)
-    index_engine.index_object(obj)
-    index_engine.log_activity("loop_updated", target_id=id, details=f"Loop stage updated to {stage.value}")
-    
-    return {"status": "success", "id": id, "stage": stage.value, "loop_status": status}
+@router.post("")
+def create_loop(loop:EngineeringLoop,service=Depends(get_learning_service)):
+    try:
+        service.create(loop.id,loop.title,loop.goal,loop.related)
+        return {"status":"success","id":loop.id}
+    except WorkflowError as exc:
+        raise HTTPException(exc.status,str(exc))
+
+@router.patch("/{id}/stage")
+def update_loop_stage(id:str,data:Dict[str,Any]=Body(...),service=Depends(get_learning_service)):
+    return invoke(service,"stage",id,data)
+
+@router.post("/{id}/{operation}")
+def workflow_operation(id:str,operation:str,data:Dict[str,Any]=Body(...),service=Depends(get_learning_service)):
+    if operation in ("approve","reject"):
+        raise HTTPException(404,"Use proposals endpoint")
+    return invoke(service,operation,id,data)

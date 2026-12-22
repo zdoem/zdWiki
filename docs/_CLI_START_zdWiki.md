@@ -7,7 +7,7 @@
 ## 1. วิธีรันแบบแยก 2 Terminal (Standard Dev Mode)
 
 ### 🔹 Terminal 1: Start Backend API (FastAPI)
-เปิด PowerShell หรือ CMD ที่โฟลเดอร์ root ของโปรเจกต์ `Z:\DEV\llmwiki\zdWiki`:
+เปิด PowerShell หรือ CMD ที่โฟลเดอร์ root ของโปรเจกต์ `C:\projects\zdWiki`:
 
 ```powershell
 # รัน FastAPI Server ที่พอร์ต 8000

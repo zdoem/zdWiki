@@ -40,7 +40,7 @@ def test_client(tmp_path):
     app.dependency_overrides[get_search_engine] = lambda: search_engine
     app.dependency_overrides[get_linter] = lambda: linter
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url='http://localhost:3000', client=('127.0.0.1', 12345), headers={'Origin': 'http://localhost:3000'}) as client:
         yield client
 
     app.dependency_overrides.clear()

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Wordmark } from "@/components/Wordmark";
 import { 
   Search, 
   HelpCircle, 
@@ -64,8 +65,8 @@ export default function Sidebar() {
             zd
           </div>
           <div>
-            <span className="font-heading font-bold tracking-tight text-textMain block leading-none text-base">zdWiki</span>
-            <span className="text-[10px] text-textMuted font-mono tracking-wide">v1.0 • Knowledge OS</span>
+            <Wordmark className="font-heading font-bold tracking-tight text-textMain leading-none text-base" />
+            <span className="text-[10px] text-textMuted font-mono tracking-wide">v1.1.0 • Knowledge OS</span>
           </div>
         </Link>
       </div>

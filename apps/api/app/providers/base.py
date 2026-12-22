@@ -15,6 +15,10 @@ class BaseLLMProvider(ABC):
     def generate(self, prompt: str, system_instruction: Optional[str] = None) -> LLMResponse:
         pass
 
+    def generate_once(self, prompt: str, system_instruction: Optional[str] = None) -> LLMResponse:
+        """One generation operation, without application-level retries or model fallback."""
+        return self.generate(prompt, system_instruction)
+
     def generate_stream(self, prompt: str, system_instruction: Optional[str] = None) -> Iterator[str]:
         resp = self.generate(prompt=prompt, system_instruction=system_instruction)
         # Default fallback stream chunking

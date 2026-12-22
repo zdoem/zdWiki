@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { useConsole } from "@/store/consoleStore";
-import { getApiBase } from "@/lib/api";
+import { getApiBase, apiFetch } from "@/lib/api";
 import { Panel, Button, Badge, Modal } from "@/components/ui";
 import { IconSource, IconRefresh, IconCheck } from "@/components/icons";
 
@@ -22,7 +22,7 @@ export const SourcesView: React.FC = () => {
   const loadSources = async () => {
     setIsLoading(true);
     try {
-      const res = await fetch(`${getApiBase()}/sources`, { cache: "no-store" });
+      const res = await apiFetch(`${getApiBase()}/sources`, { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         setSources(data);
@@ -111,7 +111,7 @@ export const SourcesView: React.FC = () => {
         formData.append("file", file);
         if (newTitle) formData.append("title", newTitle);
         
-        res = await fetch(`${getApiBase()}/sources/upload`, {
+        res = await apiFetch(`${getApiBase()}/sources/upload`, {
           method: "POST",
           body: formData,
         });
@@ -123,7 +123,7 @@ export const SourcesView: React.FC = () => {
           setIsUploading(false);
           return;
         }
-        res = await fetch(`${getApiBase()}/sources/text`, {
+        res = await apiFetch(`${getApiBase()}/sources/text`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({

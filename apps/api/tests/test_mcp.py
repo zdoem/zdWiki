@@ -99,7 +99,7 @@ def test_mcp_zdwiki_status_and_secret_masking(mcp_server):
     assert resp.result["isError"] is False
     status_data = json.loads(resp.result["content"][0]["text"])
 
-    assert status_data["zdwiki_version"] == "1.0.0"
+    assert status_data["zdwiki_version"] == "1.1.0"
     assert status_data["index_engine"] == "SQLite FTS5"
     assert status_data["total_objects"] > 0
     # Verify no secret leakage
@@ -276,6 +276,8 @@ def test_mcp_engineering_loop_lifecycle_and_verification(mcp_server):
             "arguments": {
                 "loop_id": loop_id,
                 "acceptance_criteria": "All concurrency race conditions mitigated",
+                "method": "automated_test", "work_kind": "code",
+                "outcomes": [{"criterion":"All concurrency race conditions mitigated","result":"passed"}],
                 "evidence": "200 concurrent simulated requests produced zero duplicates"
             }
         }
@@ -382,3 +384,21 @@ def test_mcp_concurrency_and_performance(mcp_server):
     # Average latency should be under 50ms per request locally
     avg_latency = (total_time / num_requests) * 1000
     assert avg_latency < 500  # Conservative bound
+
+def test_status_uses_index_and_falls_back_without_creating_db(tmp_path, monkeypatch):
+    from app.config import settings
+    from app.bootstrap import status_counts
+    from collections import Counter
+
+    expected = Counter(obj.type.value for obj in MarkdownKnowledgeRepository(settings.knowledge_dir).list_all())
+    with monkeypatch.context() as patch:
+        patch.setattr(MarkdownKnowledgeRepository, "list_all", lambda *a, **kw: pytest.fail("full scan"))
+        counts, indexed = status_counts()
+        assert indexed and counts == expected
+    path = tmp_path / "missing.db"
+    monkeypatch.setattr(settings, "db_path_rel", str(path))
+    assert status_counts() == (expected, False)
+    assert not path.exists()
+    path.write_bytes(b"invalid index")
+    assert status_counts() == (expected, False)
+    assert path.read_bytes() == b"invalid index"

@@ -1,0 +1,39 @@
+# CI/local build check: isolated volumes, loopback-only gateway, no real knowledge.
+services:
+  api:
+    image: zdwiki-api:smoke
+    build:
+      context: ..
+      dockerfile: apps/api/Dockerfile
+    environment:
+      ZDWIKI_AUTH_REQUIRED: "true"
+      ZDWIKI_LOCAL_WEB_ACCESS: "false"
+      ZDWIKI_TOKENS_FILE: /run/zdwiki-secrets/tokens.json
+      ZDWIKI_ALLOWED_HOSTS: localhost,127.0.0.1
+      ZDWIKI_ALLOWED_ORIGINS: http://127.0.0.1:18080
+      ZDWIKI_COOKIE_SECURE: "false"
+    volumes:
+      - smoke_knowledge:/data/knowledge
+      - smoke_index:/data/index
+      - ../var/smoke-secrets:/run/zdwiki-secrets:ro
+  web:
+    image: zdwiki-web:smoke
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+  gateway:
+    image: caddy:2.10.2-alpine
+    environment:
+      SITE_ADDRESS: http://:80
+    ports: ["127.0.0.1:18080:80"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./routes.caddy:/etc/caddy/routes.caddy:ro
+    depends_on:
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy
+volumes:
+  smoke_knowledge:
+  smoke_index:

@@ -59,6 +59,11 @@ class KnowledgeLinter:
                 report.total_objects += 1
                 parsed_objects.append(obj)
                 
+                from app.application.learning import has_verification
+                if obj.verification_status == VerificationStatus.VERIFIED and not has_verification(obj):
+                    report.warnings.append(LintIssue(severity="warning", rule="verification-evidence-missing",
+                        message="Verified label has no current structured evidence; review required",file_path=rel,object_id=obj.id))
+
                 # Check empty summary
                 if not obj.summary or not obj.summary.strip():
                     report.warnings.append(LintIssue(

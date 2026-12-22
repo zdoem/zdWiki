@@ -1,6 +1,7 @@
 import sys
 import json
 import time
+from app import __version__
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 from datetime import datetime
@@ -22,7 +23,7 @@ from app.providers.gemini import GeminiProvider
 from app.providers.base import BaseLLMProvider, LLMResponse
 from app.cli.context_loader import load_project_context, find_project_file
 
-CLI_VERSION = "1.0.0"
+CLI_VERSION = __version__
 SCHEMA_VERSION = "1.0"
 
 # Main Typer app with sub-apps for clean command hierarchies
@@ -965,31 +966,10 @@ def loop_start_cmd(
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON")
 ):
     """Initializes a new Engineering Loop."""
-    repo = MarkdownKnowledgeRepository(settings.knowledge_dir)
-    engine = SQLiteIndexEngine(settings.db_path)
-
-    loop_id = f"loop-{datetime.utcnow().strftime('%Y%m%d-%H%M%S')}"
-    now_str = datetime.utcnow().isoformat()
-
-    loop_obj = KnowledgeObject(
-        id=loop_id,
-        type=KnowledgeType.ENGINEERING_LOOP,
-        title=title,
-        summary=goal,
-        status="in_progress",
-        created_at=now_str,
-        updated_at=now_str,
-        relations={"related_to": related} if related else {},
-        body=(
-            f"## Goal\n{goal}\n\n"
-            f"## Stages\nCurrent Stage: `goal`\n\n"
-            f"## Verified Lessons\nPending loop verification.\n"
-        )
-    )
-
-    repo.save(loop_obj)
-    engine.index_object(loop_obj)
-    engine.log_activity("loop_started", target_id=loop_id, details=f"Started loop {title}")
+    from uuid import uuid4
+    from app.bootstrap import learning_service
+    loop_id = "loop-" + uuid4().hex[:16]
+    learning_service().create(loop_id,title,goal,related)
 
     res = {"status": "success", "loop_id": loop_id, "title": title}
     if json_output:
@@ -1029,38 +1009,7 @@ def loop_update_cmd(
     evidence: Optional[str] = typer.Option("", "--evidence", "-e", help="Test execution command or log output"),
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON")
 ):
-    """Records an engineering loop stage transition with verifiable evidence."""
-    repo = MarkdownKnowledgeRepository(settings.knowledge_dir)
-    engine = SQLiteIndexEngine(settings.db_path)
-
-    loop = repo.get(id)
-    if not loop or loop.type != KnowledgeType.ENGINEERING_LOOP:
-        if json_output:
-            emit_json({"error": f"Loop '{id}' not found", "code": 3})
-        else:
-            err_console.print(f"[red]Error: Loop '{id}' not found[/red]")
-        raise typer.Exit(code=3)
-
-    now_str = datetime.utcnow().isoformat()
-    loop.updated_at = now_str
-    
-    stage_entry = f"\n### Stage: `{stage}` ({status.upper()}) - {now_str}\n"
-    if note:
-        stage_entry += f"- **Notes**: {note}\n"
-    if evidence:
-        stage_entry += f"- **Evidence**: `{evidence}`\n"
-
-    loop.body += stage_entry
-    repo.save(loop)
-    engine.index_object(loop)
-    engine.log_activity("loop_stage_update", target_id=id, details=f"Updated {id} to {stage}:{status}")
-
-    res = {"status": "success", "loop_id": id, "stage": stage, "stage_status": status}
-    if json_output:
-        emit_json(res)
-        return
-
-    console.print(f"[bold green][OK] Updated loop {id} to stage '{stage}' ({status})[/bold green]")
+    _run_learning("stage",id,{"stage":stage,"status":status,"note":note,"evidence":evidence},json_output)
 
 # ==========================================
 # 12. LESSON PROPOSAL & APPLY COMMANDS
@@ -1075,56 +1024,7 @@ def lesson_propose_cmd(
     domain: str = typer.Option("backend", "--domain", "-d", help="Primary domain"),
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable JSON")
 ):
-    """Proposes a structured knowledge object draft derived from a verified Engineering Loop."""
-    repo = MarkdownKnowledgeRepository(settings.knowledge_dir)
-    loop = repo.get(loop_id)
-    if not loop:
-        err_console.print(f"[red]Error: Loop '{loop_id}' not found[/red]")
-        raise typer.Exit(code=3)
-
-    draft_id = f"{lesson_type[:4]}-{title.lower().replace(' ', '-')}"
-    draft_content = f"""---
-id: {draft_id}
-type: {lesson_type}
-title: {title}
-summary: {summary}
-domains:
-  - {domain}
-tags:
-  - verified-lesson
-  - {loop_id}
-lifecycle_status: current
-knowledge_stability: stable
-verification_status: verified
-relations:
-  derived_from:
-    - {loop_id}
----
-
-# {title}
-
-## Problem & Context
-Synthesized from Engineering Loop \`{loop_id}\`.
-
-## Verified Resolution
-{summary}
-
-## Diagnostic Evidence
-Documented during loop execution.
-"""
-    proposal = {
-        "status": "proposal_generated",
-        "loop_id": loop_id,
-        "draft_id": draft_id,
-        "draft_markdown": draft_content
-    }
-
-    if json_output:
-        emit_json(proposal)
-        return
-
-    console.print(Panel(draft_content, title=f"Proposed Knowledge Lesson Draft ({draft_id})", border_style="green"))
-    console.print("\n[dim]To persist into canonical knowledge, save as Markdown in knowledge/wiki/ and run 'zdwiki index'.[/dim]")
+    _run_learning("lesson-proposals",loop_id,{"title":title,"summary":summary,"type":lesson_type,"domain":domain,"actor":"cli"},json_output)
 
 # ==========================================
 # 13. ASK ASSISTANT COMMAND (Grounded Q&A)
@@ -1207,6 +1107,60 @@ def mcp_serve_cmd(
 
 def main():
     cli_app()
+
+
+
+
+def _run_learning(operation, id, data, json_output=True):
+    from app.bootstrap import learning_service
+    from app.application.learning import WorkflowError
+    try:
+        result=learning_service().execute(operation,id,data)
+        if json_output:
+            emit_json(result)
+        else:
+            console.print(result)
+    except WorkflowError as exc:
+        emit_json({"code":str(exc.status),"error":str(exc)})
+        raise typer.Exit(code=3 if exc.status==404 else 2)
+
+@cli_app.command("workflow")
+def workflow_cmd(operation:str, id:str, data_file:Path=typer.Option(...,"--data-file")):
+    """Run a learning operation with a UTF-8 JSON payload (no shell quoting needed)."""
+    import json
+    try:
+        data=json.loads(data_file.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as exc:
+        emit_json({"code":"422","error":str(exc)})
+        raise typer.Exit(code=2)
+    _run_learning(operation,id,data)
+
+@source_app.command("compile")
+def compile_cmd(id:str,mode:str=typer.Option("deterministic","--mode")):
+    from app.bootstrap import compile_service
+    from app.application.learning import WorkflowError
+    try:
+        emit_json([p.model_dump(mode="json") for p in compile_service().compile(id,mode)])
+    except WorkflowError as exc:
+        emit_json({"error":str(exc),"code":str(exc.status)})
+        raise typer.Exit(code=2)
+
+@cli_app.command("learning-audit")
+def learning_audit_cmd(apply:bool=typer.Option(False,"--apply")):
+    """Report legacy verified labels without structured evidence. Defaults to dry-run."""
+    from app.application.learning import has_verification, now
+    repo=MarkdownKnowledgeRepository(settings.knowledge_dir)
+    affected=[]
+    for obj in repo.list_all():
+        if obj.verification_status==VerificationStatus.VERIFIED and not has_verification(obj):
+            affected.append(obj.id)
+            if apply:
+                obj.verification_status=VerificationStatus.UNVERIFIED
+                obj.provenance.append({"actor":"cli","actor_kind":"unknown","timestamp":now(),"operation":"explicit-evidence-audit"})
+                repo.save(obj)
+    if apply:
+        SQLiteIndexEngine(settings.db_path).rebuild_index(repo)
+    emit_json({"dry_run":not apply,"requires_review":affected})
 
 if __name__ == "__main__":
     main()

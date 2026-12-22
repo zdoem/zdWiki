@@ -1,5 +1,12 @@
 # Model Context Protocol (MCP) Integration Guide — zdWiki v1
 
+## Remote MCP
+
+zdWiki also supports authenticated Streamable HTTP at `/mcp` and `/mcp/`.
+See [deployment and client configuration](../deploy/README.md) for Bearer tokens,
+read/write/admin roles, Docker Compose, HTTPS and Codex/Claude/Antigravity examples.
+Without configured tokens the remote endpoint is disabled. Stdio remains available.
+
 This document provides the official reference and integration guide for the **zdWiki Model Context Protocol (MCP) Integration Layer v1**.
 
 ---
@@ -139,3 +146,8 @@ python zdwiki.py mcp serve --read-only
 2. **Secret Masking**: `zdwiki_status` and diagnostics never output actual API keys, credentials, or environment dumps.
 3. **Read-Only Mode**: Starting the server with `--read-only` disables all mutation tools (`start_loop`, `update_loop`, `record_verification`, `propose_lesson`).
 4. **Bounded Responses**: Token budgets prevent overwhelming agent context windows.
+
+
+## Evidence and learning workflow v2
+
+See [the v2 workflow guide](learning-workflow-v2.md) for evidence-gated verification, persisted proposals, optional human reflection, authorship, reuse feedback, opt-in semantic compilation, and legacy audit behavior. The v2 rules supersede examples that mark lessons verified without structured evidence.

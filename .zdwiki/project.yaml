@@ -1,14 +1,14 @@
 # .zdwiki/project.yaml — Project Context Declaration
 project: zdWiki-v1
-version: 1.0.0
+version: 1.1.0
 
 context:
   language:
     python: "3.10"
     typescript: "5.0"
   framework:
-    fastapi: "0.115"
-    nextjs: "14.2"
+    fastapi: "0.162"
+    nextjs: "15.5"
   database:
     sqlite: "3.45"
   environment: "development"

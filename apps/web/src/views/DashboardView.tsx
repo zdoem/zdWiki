@@ -32,7 +32,7 @@ export const DashboardView: React.FC = () => {
             <div className="flex items-center gap-2 mb-1.5">
               <span className="w-2 h-2 rounded-full bg-emerald animate-pulse" />
               <span className="text-xs font-mono text-emerald tracking-wide uppercase font-semibold">
-                zdWiki v1.0 • Core Active
+                zdWiki v1.1.0 • Core Active
               </span>
             </div>
             <h1 className="font-heading text-2xl font-bold text-textMain tracking-tight">

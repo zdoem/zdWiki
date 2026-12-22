@@ -47,7 +47,7 @@ def test_client_full(tmp_path):
     app.dependency_overrides[get_llm_provider] = lambda: mock_llm
     app.dependency_overrides[get_ingestion_pipeline] = lambda: pipeline
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url='http://localhost:3000', client=('127.0.0.1', 12345), headers={'Origin': 'http://localhost:3000'}) as client:
         yield client, repo_dir, raw_dir, repo, index_engine
 
     app.dependency_overrides.clear()

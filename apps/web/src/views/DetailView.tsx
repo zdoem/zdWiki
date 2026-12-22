@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import { useConsole } from "@/store/consoleStore";
 import { fetchKnowledgeObject, KnowledgeDetail } from "@/lib/api";
 import { Panel, Card, Button, Badge, LifecycleBadge, TypeBadge, Kbd } from "@/components/ui";
+import { LearningPanel } from "@/components/LearningPanel";
 import { MarkdownRenderer } from "@/components/MarkdownRenderer";
 import { IconCopy, IconCheck, IconGraph, IconSource, IconShield } from "@/components/icons";
 
@@ -89,6 +90,8 @@ export const DetailView: React.FC = () => {
           </Button>
         </div>
       </div>
+
+      <LearningPanel key={detail.id} detail={detail} onChange={() => {void fetchKnowledgeObject(detail.id).then(setDetail);}} />
 
       {/* Main Object Header Card */}
       <div className="p-6 rounded-xl bg-surfaceElevated border border-hairline relative">

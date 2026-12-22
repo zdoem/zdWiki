@@ -44,6 +44,9 @@ Thumbs.db
 credentials*.json
 service-account*.json
 /var/
+/deploy/secrets/
+/deploy/.env
+/deploy/backups/
 *.tsbuildinfo
 
 # Imported organization documents and derived private knowledge
@@ -58,3 +61,9 @@ service-account*.json
 
 # Local execution history
 /knowledge/wiki/loops/loop-20*.md
+
+# The tracked public samples remain versioned. New vault content stays local.
+/knowledge/
+/backups/
+*.zdwiki.zip
+*.zdwiki.zip.part

@@ -73,10 +73,16 @@ export const DOMAIN_CATEGORIES: DomainCategory[] = [
   {
     id: "domain_expert",
     name: "Domain Expert",
-    description: "Industry-specific regulatory frameworks, financial workflows, and accounting principles.",
+    description: "Business rules for accounting, finance, property operations, resident services, procurement, documents, and administration.",
     areas: [
       { id: "accounting", name: "Accounting", tags: ["accounting", "double-entry", "general-ledger", "reconciliation", "gaap", "ifrs"] },
       { id: "finance", name: "Finance", tags: ["finance", "payments", "settlement", "risk-modeling", "amortization", "fx"] },
+      { id: "property_management", name: "Property Management", tags: ["property-management"] },
+      { id: "resident_services", name: "Resident Services", tags: ["resident-services"] },
+      { id: "procurement", name: "Procurement", tags: ["procurement"] },
+      { id: "document_management", name: "Document Management", tags: ["document-management"] },
+      { id: "business_administration", name: "Business Administration", tags: ["business-administration"] },
+      { id: "personal_productivity", name: "Personal Productivity", tags: ["personal-productivity"] },
     ],
   },
 ];
@@ -94,4 +100,38 @@ export function findDomainArea(domainIdOrName: string): { category?: DomainCateg
     }
   }
   return {};
+}
+
+type DomainMembership = { domains: string[]; tags: string[] };
+const normalizeDomain = (value: string) => value.toLowerCase().replace(/[\s\-_/]/g, "");
+
+/** A sub-area matches itself; only a parent category includes its sibling areas. */
+export function matchesDomain(item: DomainMembership, filter: string | null): boolean {
+  if (!filter || filter === "ALL") return true;
+  const domains = item.domains.map(normalizeDomain);
+  const tags = item.tags.map(normalizeDomain);
+  const key = normalizeDomain(filter);
+  if (domains.includes(key) || tags.includes(key)) return true;
+  const { category, area } = findDomainArea(filter);
+  const matchesArea = (candidate: DomainArea) =>
+    domains.includes(normalizeDomain(candidate.id)) ||
+    domains.includes(normalizeDomain(candidate.name)) ||
+    candidate.tags.some((tag) => tags.includes(normalizeDomain(tag)));
+  if (area) return matchesArea(area);
+  return !!category && (
+    domains.includes(normalizeDomain(category.id)) ||
+    domains.includes(normalizeDomain(category.name)) ||
+    category.areas.some(matchesArea)
+  );
+}
+
+export function countDomains(items: DomainMembership[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const category of DOMAIN_CATEGORIES) {
+    counts[category.id] = items.filter((item) => matchesDomain(item, category.id)).length;
+    for (const area of category.areas) {
+      counts[area.id] = items.filter((item) => matchesDomain(item, area.id)).length;
+    }
+  }
+  return counts;
 }

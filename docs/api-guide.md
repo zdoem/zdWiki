@@ -123,3 +123,8 @@ Creates a new engineering loop.
 
 ### `PATCH /api/loops/{id}`
 Updates stage, status, diagnosis, or verified lessons for an engineering loop.
+
+
+## Evidence and learning workflow v2
+
+See [the v2 workflow guide](learning-workflow-v2.md) for evidence-gated verification, persisted proposals, optional human reflection, authorship, reuse feedback, opt-in semantic compilation, and legacy audit behavior. The v2 rules supersede examples that mark lessons verified without structured evidence.

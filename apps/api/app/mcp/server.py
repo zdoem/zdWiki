@@ -95,7 +95,7 @@ class MCPServer:
         if method == "tools/list":
             tools = TOOL_DEFINITIONS
             if self.read_only:
-                mutating_names = {"start_loop", "update_loop", "record_test_result", "record_verification", "propose_lesson"}
+                mutating_names = {"learning_operation", "compile_source", "start_loop", "update_loop", "record_test_result", "record_verification", "propose_lesson"}
                 tools = [t for t in tools if t.name not in mutating_names]
 
             return JSONRPCResponse(

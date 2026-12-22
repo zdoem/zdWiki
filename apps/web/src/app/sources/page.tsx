@@ -1,4 +1,5 @@
 "use client";
+import { ProposalReview } from "@/components/LearningPanel";
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -20,7 +21,7 @@ import {
 } from "lucide-react";
 import {
   fetchKnowledgeList,
-  getApiBase,
+  getApiBase, apiFetch,
   compileSource,
   fetchProposals,
   approveProposal,
@@ -61,6 +62,7 @@ interface SourceDetail {
 export default function SourcesPage() {
   const [sources, setSources] = useState<SourceDetail[]>([]);
   const [selectedSource, setSelectedSource] = useState<SourceDetail | null>(null);
+  const [compileMode,setCompileMode] = useState<"deterministic" | "semantic">("deterministic");
   const [proposals, setProposals] = useState<ProposalItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [compiling, setCompiling] = useState(false);
@@ -84,7 +86,7 @@ export default function SourcesPage() {
   const loadSources = async (selectId?: string) => {
     setLoading(true);
     try {
-      const res = await fetch(`${getApiBase()}/sources`, { cache: "no-store" });
+      const res = await apiFetch(`${getApiBase()}/sources`, { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
         setSources(data);
@@ -130,7 +132,7 @@ export default function SourcesPage() {
         if (title) formData.append("title", title);
         if (sourceUrl) formData.append("source_url", sourceUrl);
         
-        res = await fetch(`${getApiBase()}/sources/upload`, {
+        res = await apiFetch(`${getApiBase()}/sources/upload`, {
           method: "POST",
           body: formData,
         });
@@ -140,7 +142,7 @@ export default function SourcesPage() {
           setIsUploading(false);
           return;
         }
-        res = await fetch(`${getApiBase()}/sources/text`, {
+        res = await apiFetch(`${getApiBase()}/sources/text`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -175,7 +177,7 @@ export default function SourcesPage() {
     if (!selectedSource) return;
     setCompiling(true);
     try {
-      await compileSource(selectedSource.id);
+      await compileSource(selectedSource.id, compileMode);
       await loadSources(selectedSource.id);
     } catch (err) {
       console.error(err);
@@ -318,6 +320,7 @@ export default function SourcesPage() {
                     <span>Download Original</span>
                   </a>
 
+                  <label className="text-xs">Compile mode<select aria-label="Compile mode" value={compileMode} onChange={e=>setCompileMode(e.target.value as "deterministic"|"semantic")} className="bg-surface border border-surfaceBorder p-2"><option value="deterministic">Extract sections (no LLM)</option><option value="semantic">Semantic synthesis (one LLM call)</option></select></label>
                   <button
                     onClick={handleCompile}
                     disabled={compiling}
@@ -434,51 +437,7 @@ export default function SourcesPage() {
                     {proposals.length > 0 ? (
                       <div className="space-y-4 max-h-[45vh] overflow-y-auto pr-1">
                         {proposals.map((prop) => (
-                          <div key={prop.id} className="p-4 rounded-xl bg-surfaceSubtle border border-surfaceBorder space-y-3">
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-2">
-                                <span className={`text-[10px] px-2 py-0.5 rounded font-mono uppercase font-bold border ${
-                                  prop.action === "ADD_EVIDENCE" ? "bg-cyan-500/10 text-cyan-400 border-cyan-500/20" : "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
-                                }`}>
-                                  {prop.action}
-                                </span>
-                                <span className="text-xs font-mono text-textMuted">{prop.id}</span>
-                              </div>
-                              <span className={`text-[10px] uppercase font-bold font-mono ${
-                                prop.status === "approved" ? "text-emerald-400" : prop.status === "rejected" ? "text-rose-400" : "text-amber-400"
-                              }`}>
-                                {prop.status}
-                              </span>
-                            </div>
-
-                            <div className="space-y-1">
-                              <h4 className="text-xs font-bold text-textMain font-heading">
-                                Propose Candidate ID: <code className="text-primary">{prop.candidate_id}</code>
-                              </h4>
-                              <p className="text-xs font-bold text-textMain">{prop.candidate_title}</p>
-                              <p className="text-[11px] text-textMuted">{prop.candidate_summary}</p>
-                              {prop.reason && (
-                                <p className="text-[10px] italic text-textMuted">Reason: {prop.reason}</p>
-                              )}
-                            </div>
-
-                            {prop.status === "pending" && (
-                              <div className="flex items-center justify-end gap-2 pt-2 border-t border-surfaceBorder">
-                                <button
-                                  onClick={() => handleRejectProposal(prop.id)}
-                                  className="px-2.5 py-1.5 rounded bg-surface border border-surfaceBorder hover:border-rose-500 text-rose-400 text-[10px] font-semibold transition-all"
-                                >
-                                  Reject Proposal
-                                </button>
-                                <button
-                                  onClick={() => handleApproveProposal(prop.id)}
-                                  className="px-2.5 py-1.5 rounded bg-primary hover:bg-primary-hover text-white text-[10px] font-bold transition-all"
-                                >
-                                  Approve & Catalog
-                                </button>
-                              </div>
-                            )}
-                          </div>
+                          <ProposalReview key={prop.id} proposal={prop} onChange={() => {if(selectedSource)void fetchProposals(selectedSource.id).then(setProposals);}} />
                         ))}
                       </div>
                     ) : (

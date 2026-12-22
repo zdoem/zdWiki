@@ -1,3 +1,4 @@
+from app import __version__
 from fastapi import APIRouter, Depends
 from typing import Dict, Any
 from app.core.linter import KnowledgeLinter, LintReport
@@ -10,7 +11,7 @@ def health_check():
     return {
         "status": "healthy",
         "service": "zdWiki API",
-        "version": "1.0.0"
+        "version": __version__
     }
 
 @router.get("/knowledge", response_model=LintReport)

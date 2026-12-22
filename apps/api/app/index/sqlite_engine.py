@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import List, Optional, Dict, Any
 import logging
@@ -13,7 +14,8 @@ from app.models.knowledge import (
     VerificationStatus
 )
 from app.core.repository import KnowledgeRepository
-from app.index.schema import DDL_STATEMENTS
+from app.index.schema import DDL_STATEMENTS, FTS_DDL
+from app.core.search_text import SEARCH_TEXT_VERSION, index_text
 
 logger = logging.getLogger("zdwiki.index")
 
@@ -23,6 +25,17 @@ class SQLiteIndexEngine:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
 
+    @staticmethod
+    def read_type_counts(db_path: Path) -> Optional[Dict[str, int]]:
+        """Read one snapshot without creating a database or running migrations."""
+        try:
+            uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True, timeout=0.25)) as conn:
+                return dict(conn.execute("SELECT type, COUNT(*) FROM objects GROUP BY type"))
+        except sqlite3.Error:
+            logger.warning("Index unavailable for status, counting Markdown instead")
+            return None
+
     def get_connection(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path))
         conn.row_factory = sqlite3.Row
@@ -30,15 +43,50 @@ class SQLiteIndexEngine:
         return conn
 
     def _init_db(self):
-        with self.get_connection() as conn:
+        with closing(self.get_connection()) as conn, conn:
             # First create base tables if not exist
             conn.executescript(DDL_STATEMENTS)
             # Ensure columns on existing tables
             self._ensure_columns(conn)
+            self._ensure_search_index(conn)
             # Create indexes on possibly new columns
             conn.execute("CREATE INDEX IF NOT EXISTS idx_objects_lifecycle ON objects(lifecycle_status);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_objects_scope ON objects(knowledge_scope);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_objects_verification ON objects(verification_status);")
+
+    def _ensure_search_index(self, conn: sqlite3.Connection):
+        """Atomically migrate the derived FTS data, leaving canonical files alone."""
+        conn.execute("SAVEPOINT migrate_search")
+        try:
+            version = conn.execute(
+                "SELECT value FROM search_index_metadata WHERE key = 'text_version'"
+            ).fetchone()
+            if not version or version[0] != SEARCH_TEXT_VERSION:
+                # A temporary SQLite table avoids loading the whole vault into RAM.
+                # Legacy FTS stores the original text, including body metadata.
+                conn.execute("CREATE TEMP TABLE old_search AS SELECT * FROM objects_fts")
+                conn.execute("DROP TABLE objects_fts")
+                conn.execute(FTS_DDL)
+                for row in conn.execute("SELECT * FROM old_search"):
+                    self._insert_search_row(conn, row["id"], tuple(row)[1:])
+                conn.execute("DROP TABLE old_search")
+                conn.execute(
+                    "INSERT OR REPLACE INTO search_index_metadata (key, value) VALUES ('text_version', ?)",
+                    (SEARCH_TEXT_VERSION,),
+                )
+            conn.execute("RELEASE migrate_search")
+        except Exception:
+            conn.execute("ROLLBACK TO migrate_search")
+            conn.execute("RELEASE migrate_search")
+            raise
+
+    @staticmethod
+    def _insert_search_row(conn, object_id, fields):
+        conn.execute(
+            "INSERT INTO objects_fts (id, title, aliases, summary, body, tags, domains) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (object_id, *(index_text(field) for field in fields)),
+        )
 
     def _ensure_columns(self, conn: sqlite3.Connection):
         """Adds missing columns dynamically if migrating an existing database instance."""
@@ -202,12 +250,9 @@ class SQLiteIndexEngine:
                 extra_fts = f"{tech_name or ''} {v_intro or ''} {v_dep or ''} {v_rem or ''} {lifecycle_val} {verification_val}"
                 body_fts = f"{obj.body} {extra_fts}".strip()
                 
-                conn.execute(
-                    """
-                    INSERT INTO objects_fts (id, title, aliases, summary, body, tags, domains)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (obj.id, obj.title, aliases_str, obj.summary, body_fts, tags_str, domains_str)
+                self._insert_search_row(
+                    conn, obj.id,
+                    (obj.title, aliases_str, obj.summary, body_fts, tags_str, domains_str),
                 )
 
         finally:
@@ -259,6 +304,8 @@ class SQLiteIndexEngine:
             for obj in all_objects:
                 self.index_object(obj, conn=conn)
 
+            self.refresh_reuse_feedback(repo, conn=conn)
+
             conn.execute(
                 "INSERT INTO activities (activity_type, details) VALUES (?, ?)",
                 ("rebuild_index", f"Rebuilt index for {len(all_objects)} knowledge objects")
@@ -269,12 +316,42 @@ class SQLiteIndexEngine:
             "indexed_count": len(all_objects)
         }
 
+    def refresh_reuse_feedback(self, repo, conn=None):
+        if conn is None:
+            with self.get_connection() as connection:
+                self.refresh_reuse_feedback(repo, conn=connection)
+            return
+        conn.execute("UPDATE objects SET verified_use_count=0, failure_use_count=0")
+        all_objects = repo.list_all()
+        # Reuse evidence is canonical in loop Markdown; telemetry counters are derived.
+        from app.application.learning import revision
+        revisions = {obj.id: revision(obj) for obj in all_objects}
+        for loop in all_objects:
+            if loop.type != KnowledgeType.ENGINEERING_LOOP:
+                continue
+            seen = set()
+            for event in loop.workflow.get("reuse", []):
+                if event.get("event_id") in seen:
+                    continue
+                seen.add(event.get("event_id"))
+                if not event.get("knowledge_revision") or event["knowledge_revision"] != revisions.get(event.get("knowledge_id")):
+                    continue
+                result = event.get("result")
+                if result == "success" and (not event.get("verification") or event.get("loop_revision") != revision(loop)):
+                    continue
+                column = {"success":"verified_use_count", "failure":"failure_use_count"}.get(result)
+                if column:
+                    conn.execute(f"UPDATE objects SET {column}={column}+1 WHERE id=?", (event["knowledge_id"],))
+
+
     def log_activity(self, activity_type: str, target_id: Optional[str] = None, details: Optional[str] = None):
         with self.get_connection() as conn:
             conn.execute(
                 "INSERT INTO activities (activity_type, target_id, details) VALUES (?, ?, ?)",
                 (activity_type, target_id, details)
             )
+            if activity_type == 'graph_event':
+                conn.execute("DELETE FROM activities WHERE activity_type='graph_event' AND id NOT IN (SELECT id FROM activities WHERE activity_type='graph_event' ORDER BY id DESC LIMIT 1000)")
 
     def log_llm_usage(
         self,

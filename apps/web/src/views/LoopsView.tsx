@@ -47,7 +47,7 @@ export const LoopsView: React.FC = () => {
   const handleCreateLoop = async () => {
     if (!newTitle.trim() || !newGoal.trim()) return;
     try {
-      const loopId = `loop-${newTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+      const loopId = `loop-${crypto.randomUUID()}`;
       await createLoop({
         id: loopId,
         title: newTitle,
@@ -131,7 +131,7 @@ export const LoopsView: React.FC = () => {
                         {STAGES[activeIdx]?.label || loop.current_stage}
                       </span>
                     </div>
-                    <span className="text-emerald font-semibold">{progress.toFixed(0)}% Complete</span>
+                    <span className="text-emerald font-semibold">Workflow stage {activeIdx + 1}/{STAGES.length}</span>
                   </div>
 
                   {/* Horizontal Stepper Track */}
@@ -205,7 +205,7 @@ export const LoopsView: React.FC = () => {
                   <div className="p-3.5 bg-emerald/10 border border-emerald/25 rounded-lg text-xs text-emerald font-mono leading-relaxed flex items-start gap-2">
                     <span className="text-emerald shrink-0 mt-0.5"><IconCheck size={14} /></span>
                     <div>
-                      <span className="font-bold uppercase tracking-wider text-[11px] block mb-0.5">Verified Lesson:</span>
+                      <span className="font-bold uppercase tracking-wider text-[11px] block mb-0.5">Recorded Lesson:</span>
                       <span className="text-textMain font-sans">{loop.lessons}</span>
                     </div>
                   </div>

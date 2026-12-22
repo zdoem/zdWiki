@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo } from "react";
 import { useConsole } from "@/store/consoleStore";
-import { DOMAIN_CATEGORIES, findDomainArea } from "@/lib/domains";
+import { DOMAIN_CATEGORIES, findDomainArea, countDomains, matchesDomain } from "@/lib/domains";
 import { Panel, Card, Button, Badge, LifecycleBadge, TypeBadge } from "@/components/ui";
 import { IconDomain, IconSearch, IconRefresh, IconCheck, getTypeIcon } from "@/components/icons";
 
@@ -44,74 +44,11 @@ export const DomainsView: React.FC = () => {
     return findDomainArea(domainFilter);
   }, [domainFilter]);
 
-  // Compute live counts per domain
-  const domainCounts = useMemo(() => {
-    const counts: Record<string, number> = {};
-    DOMAIN_CATEGORIES.forEach((cat) => {
-      // Category count: match either category name/id or any of its area ids/tags
-      const catAreaIds = new Set(cat.areas.map((a) => a.id.toLowerCase()));
-      const catAreaTags = new Set(cat.areas.flatMap((a) => a.tags.map((t) => t.toLowerCase())));
-
-      const matching = knowledgeList.filter((k) => {
-        const itemDomains = k.domains.map((d) => d.toLowerCase());
-        const itemTags = k.tags.map((t) => t.toLowerCase());
-        return (
-          itemDomains.includes(cat.id.toLowerCase()) ||
-          itemDomains.includes(cat.name.toLowerCase()) ||
-          itemDomains.some((d) => catAreaIds.has(d)) ||
-          itemTags.some((t) => catAreaTags.has(t))
-        );
-      });
-      counts[cat.id] = matching.length;
-
-      // Sub-area counts
-      cat.areas.forEach((area) => {
-        const areaTags = new Set(area.tags.map((t) => t.toLowerCase()));
-        const areaMatching = knowledgeList.filter((k) => {
-          const itemDomains = k.domains.map((d) => d.toLowerCase());
-          const itemTags = k.tags.map((t) => t.toLowerCase());
-          return (
-            itemDomains.includes(area.id.toLowerCase()) ||
-            itemDomains.includes(area.name.toLowerCase()) ||
-            itemTags.some((t) => areaTags.has(t))
-          );
-        });
-        counts[area.id] = areaMatching.length;
-      });
-    });
-    return counts;
-  }, [knowledgeList]);
-
-  // Filtered knowledge objects for the active domain
-  const domainObjects = useMemo(() => {
-    if (!domainFilter || domainFilter === "ALL") {
-      return knowledgeList;
-    }
-    const filterNorm = domainFilter.toLowerCase().replace(/[\s\-_/]/g, "");
-
-    return knowledgeList.filter((k) => {
-      const itemDomainsNorm = k.domains.map((d) => d.toLowerCase().replace(/[\s\-_/]/g, ""));
-      const itemTagsNorm = k.tags.map((t) => t.toLowerCase().replace(/[\s\-_/]/g, ""));
-
-      // Direct match on domain or tag
-      if (itemDomainsNorm.includes(filterNorm) || itemTagsNorm.includes(filterNorm)) {
-        return true;
-      }
-
-      // Check if filter is a category and item matches any of its sub-areas
-      const { category } = findDomainArea(domainFilter);
-      if (category) {
-        const areaNorms = category.areas.map((a) => a.id.toLowerCase().replace(/[\s\-_/]/g, ""));
-        const areaTagsNorm = category.areas.flatMap((a) => a.tags.map((t) => t.toLowerCase().replace(/[\s\-_/]/g, "")));
-        return (
-          itemDomainsNorm.some((d) => areaNorms.includes(d)) ||
-          itemTagsNorm.some((t) => areaTagsNorm.includes(t))
-        );
-      }
-
-      return false;
-    });
-  }, [knowledgeList, domainFilter]);
+  const domainCounts = useMemo(() => countDomains(knowledgeList), [knowledgeList]);
+  const domainObjects = useMemo(
+    () => knowledgeList.filter((item) => matchesDomain(item, domainFilter)),
+    [knowledgeList, domainFilter],
+  );
 
   // Type breakdown counts for the active domain
   const typeCounts = useMemo(() => {

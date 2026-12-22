@@ -1,4 +1,5 @@
 "use client";
+import { LearningPanel } from "@/components/LearningPanel";
 
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
@@ -74,6 +75,7 @@ export default function KnowledgeDetailPage() {
         </Link>
       </div>
 
+      <LearningPanel key={item.id} detail={item} onChange={()=>{void fetchKnowledgeObject(item.id).then(setItem);}} />
       {/* Main Knowledge Header Card */}
       <div className="p-6 rounded-2xl bg-surface border border-surfaceBorder space-y-4 shadow-sm">
         <div className="flex items-center gap-3 flex-wrap">

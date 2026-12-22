@@ -1,0 +1,7 @@
+{
+    default_sni {$SITE_ADDRESS}
+}
+{$SITE_ADDRESS} {
+    tls internal
+    import /etc/caddy/routes.caddy
+}

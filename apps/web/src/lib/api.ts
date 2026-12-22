@@ -1,9 +1,46 @@
 export function getApiBase(): string {
   if (typeof window !== "undefined") {
-    const host = window.location.hostname || "localhost";
-    return `http://${host}:8000/api`;
+    return '/api';
   }
   return process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000/api";
+}
+
+let localSessionRequest: Promise<boolean> | undefined;
+
+async function connectLocalSession(): Promise<boolean> {
+  if (!localSessionRequest) {
+    localSessionRequest = (async () => {
+      try {
+        const base = process.env.NEXT_PUBLIC_LOCAL_API_URL || 'http://localhost:8000';
+        const target = new URL('/auth/local-session', base);
+        // Never send a bootstrap request to a configurable external host.
+        if (target.hostname !== 'localhost') return false;
+        const result = await fetch(target, {method: 'POST', credentials: 'include', cache: 'no-store'});
+        return result.status === 204;
+      } catch {
+        return false;
+      }
+    })().finally(() => { localSessionRequest = undefined; });
+  }
+  return localSessionRequest;
+}
+
+export async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  // Save a retryable copy before fetch consumes a Request body (uploads included).
+  const retryInput = input instanceof Request ? input.clone() : input;
+  let response = await fetch(input, init);
+  if (response.status === 401 && typeof window !== 'undefined' && window.location.hostname === 'localhost') {
+    const target = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, window.location.href);
+    const explicitAuth = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined)).has('Authorization');
+    if (!explicitAuth && target.origin === window.location.origin && target.pathname.startsWith('/api/') && await connectLocalSession()) {
+      response = await fetch(retryInput, init);
+    }
+  }
+  if (response.status === 401 && typeof window !== 'undefined') {
+    window.location.assign('/auth/login');
+    throw new Error('Sign in to zdWiki to continue');
+  }
+  return response;
 }
 
 export interface ProjectContext {
@@ -28,7 +65,18 @@ export interface KnowledgeItem {
   file_path?: string;
 }
 
+export interface Attribution { actor:string; actor_kind:string; timestamp:string; operation?:string; provider?:string; model?:string }
+export interface Verification extends Attribution { method:string; evidence:string; revision:string; criteria:string[]; limitations?:string }
+export interface Reflection extends Attribution { id:string; revision:number; status:string; cause:string; changed_mind:string; boundaries:string; next_time:string }
+export interface ReuseRecord extends Attribution { event_id:string; knowledge_id:string; knowledge_revision:string; result:string; evidence:string }
 export interface KnowledgeDetail extends KnowledgeItem {
+  revision?:string;
+  verification_current?:boolean;
+  provenance?:Attribution[];
+  verifications?:Verification[];
+  workflow?:{current_stage?:string; reflections?:Reflection[]; reuse?:ReuseRecord[]; tests?:Array<{command:string; result:string; evidence:string}>};
+  used_in?:Array<ReuseRecord & {loop_id:string}>;
+
   aliases?: string[];
   relations?: Record<string, string[]>;
   sources?: string[];
@@ -147,13 +195,13 @@ export interface UsageMetrics {
 }
 
 export async function fetchStats(): Promise<StatsData> {
-  const res = await fetch(`${getApiBase()}/stats`, { cache: 'no-store' });
+  const res = await apiFetch(`${getApiBase()}/stats`, { cache: 'no-store' });
   if (!res.ok) throw new Error("Failed to fetch stats");
   return res.json();
 }
 
 export async function fetchUsageMetrics(period: string = "all"): Promise<UsageMetrics> {
-  const res = await fetch(`${getApiBase()}/stats/usage?period=${encodeURIComponent(period)}`, { cache: 'no-store' });
+  const res = await apiFetch(`${getApiBase()}/stats/usage?period=${encodeURIComponent(period)}`, { cache: 'no-store' });
   if (!res.ok) throw new Error("Failed to fetch usage metrics");
   return res.json();
 }
@@ -164,20 +212,20 @@ export async function fetchKnowledgeList(params?: { type?: string; domain?: stri
   if (params?.domain) searchParams.set("domain", params.domain);
   if (params?.tag) searchParams.set("tag", params.tag);
   
-  const res = await fetch(`${getApiBase()}/knowledge?${searchParams.toString()}`, { cache: 'no-store' });
+  const res = await apiFetch(`${getApiBase()}/knowledge?${searchParams.toString()}`, { cache: 'no-store' });
   if (!res.ok) throw new Error("Failed to fetch knowledge list");
   return res.json();
 }
 
 export async function fetchKnowledgeObject(id: string): Promise<KnowledgeDetail> {
-  const res = await fetch(`${getApiBase()}/knowledge/${id}`, { cache: 'no-store' });
+  const res = await apiFetch(`${getApiBase()}/knowledge/${id}`, { cache: 'no-store' });
   if (!res.ok) throw new Error(`Knowledge object ${id} not found`);
   return res.json();
 }
 
 export async function searchKnowledge(query: string, type?: string, domain?: string, projectContext?: ProjectContext): Promise<SearchResult[]> {
   if (projectContext) {
-    const res = await fetch(`${getApiBase()}/search`, {
+    const res = await apiFetch(`${getApiBase()}/search`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -196,7 +244,7 @@ export async function searchKnowledge(query: string, type?: string, domain?: str
   if (type) searchParams.set("type", type);
   if (domain) searchParams.set("domain", domain);
   
-  const res = await fetch(`${getApiBase()}/search?${searchParams.toString()}`, { cache: 'no-store' });
+  const res = await apiFetch(`${getApiBase()}/search?${searchParams.toString()}`, { cache: 'no-store' });
   if (!res.ok) throw new Error("Search failed");
   const data = await res.json();
   return data.results || [];
@@ -206,13 +254,13 @@ export async function fetchGraph(centerId?: string, hops: number = 1): Promise<G
   const searchParams = new URLSearchParams({ hops: hops.toString() });
   if (centerId) searchParams.set("center_id", centerId);
   
-  const res = await fetch(`${getApiBase()}/graph?${searchParams.toString()}`, { cache: 'no-store' });
+  const res = await apiFetch(`${getApiBase()}/graph?${searchParams.toString()}`, { cache: 'no-store' });
   if (!res.ok) throw new Error("Graph fetch failed");
   return res.json();
 }
 
 export async function askZdWiki(question: string, maxTokens: number = 6000, projectContext?: ProjectContext) {
-  const res = await fetch(`${getApiBase()}/ask`, {
+  const res = await apiFetch(`${getApiBase()}/ask`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -237,7 +285,7 @@ export async function askZdWikiStream(
   }
 ) {
   try {
-    const response = await fetch(`${getApiBase()}/ask/stream`, {
+    const response = await apiFetch(`${getApiBase()}/ask/stream`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -302,19 +350,19 @@ export async function askZdWikiStream(
 }
 
 export async function fetchMaintenanceReport(): Promise<MaintenanceReport> {
-  const res = await fetch(`${getApiBase()}/maintenance/analyze`, { cache: 'no-store' });
+  const res = await apiFetch(`${getApiBase()}/maintenance/analyze`, { cache: 'no-store' });
   if (!res.ok) throw new Error("Failed to fetch maintenance report");
   return res.json();
 }
 
 export async function fetchLoops() {
-  const res = await fetch(`${getApiBase()}/loops`, { cache: 'no-store' });
+  const res = await apiFetch(`${getApiBase()}/loops`, { cache: 'no-store' });
   if (!res.ok) throw new Error("Failed to fetch loops");
   return res.json();
 }
 
 export async function createLoop(data: any) {
-  const res = await fetch(`${getApiBase()}/loops`, {
+  const res = await apiFetch(`${getApiBase()}/loops`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data)
@@ -324,7 +372,7 @@ export async function createLoop(data: any) {
 }
 
 export async function updateLoopStage(id: string, stageData: any) {
-  const res = await fetch(`${getApiBase()}/loops/${id}/stage`, {
+  const res = await apiFetch(`${getApiBase()}/loops/${id}/stage`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(stageData)
@@ -334,7 +382,7 @@ export async function updateLoopStage(id: string, stageData: any) {
 }
 
 export async function rebuildIndex() {
-  const res = await fetch(`${getApiBase()}/index/rebuild`, { method: "POST" });
+  const res = await apiFetch(`${getApiBase()}/index/rebuild`, { method: "POST" });
   if (!res.ok) throw new Error("Rebuild failed");
   return res.json();
 }
@@ -348,6 +396,9 @@ export interface ProposalItem {
   status: string;
   candidate_id: string;
   candidate_type: string;
+  candidate_verification_status?:string;
+  candidate_data?:{provenance?:Attribution[]; verifications?:Verification[]};
+  citations?:Array<{ref:string; quote:string}>;
   candidate_title: string;
   candidate_summary: string;
   candidate_domains: string[];
@@ -357,29 +408,45 @@ export interface ProposalItem {
   body: string;
 }
 
-export async function compileSource(sourceId: string): Promise<ProposalItem[]> {
-  const res = await fetch(`${getApiBase()}/sources/${sourceId}/compile`, { method: "POST" });
-  if (!res.ok) throw new Error("Compilation failed");
+export async function compileSource(sourceId: string, mode: "deterministic" | "semantic" = "deterministic"): Promise<ProposalItem[]> {
+  const res = await apiFetch(`${getApiBase()}/sources/${sourceId}/compile?mode=${mode}`, { method: "POST" });
+  if (!res.ok) throw new Error(await responseError(res));
   return res.json();
 }
 
 export async function fetchProposals(sourceId?: string): Promise<ProposalItem[]> {
   const searchParams = new URLSearchParams();
   if (sourceId) searchParams.set("source_id", sourceId);
-  const res = await fetch(`${getApiBase()}/sources/proposals?${searchParams.toString()}`, { cache: "no-store" });
+  const res = await apiFetch(`${getApiBase()}/sources/proposals?${searchParams.toString()}`, { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to fetch proposals");
   return res.json();
 }
 
 export async function approveProposal(proposalId: string): Promise<{ status: string; object_id: string }> {
-  const res = await fetch(`${getApiBase()}/sources/proposals/${proposalId}/approve`, { method: "POST" });
+  const res = await apiFetch(`${getApiBase()}/sources/proposals/${proposalId}/approve`, { method: "POST" });
   if (!res.ok) throw new Error("Approval failed");
   return res.json();
 }
 
 export async function rejectProposal(proposalId: string): Promise<{ status: string }> {
-  const res = await fetch(`${getApiBase()}/sources/proposals/${proposalId}/reject`, { method: "POST" });
+  const res = await apiFetch(`${getApiBase()}/sources/proposals/${proposalId}/reject`, { method: "POST" });
   if (!res.ok) throw new Error("Rejection failed");
   return res.json();
 }
 
+
+export async function responseError(res:Response):Promise<string> {
+  const body=await res.json().catch(()=>({}));
+  return typeof body.detail==="string"?body.detail:body.detail?.message||`Request failed (${res.status})`;
+}
+export async function learningOperation(id:string,operation:string,data:Record<string,unknown>) {
+  const route=["approve","reject"].includes(operation)?"proposals":"loops";
+  const res=await apiFetch(`${getApiBase()}/${route}/${encodeURIComponent(id)}/${operation}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
+  if(!res.ok)throw new Error(await responseError(res));
+  return res.json();
+}
+export async function fetchAllProposals():Promise<ProposalItem[]> {
+  const res=await apiFetch(`${getApiBase()}/proposals`,{cache:"no-store"});
+  if(!res.ok)throw new Error(await responseError(res));
+  return res.json();
+}

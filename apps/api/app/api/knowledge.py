@@ -4,6 +4,8 @@ from app.models.knowledge import KnowledgeObject, KnowledgeType, ObjectSummary
 from app.core.repository import KnowledgeRepository
 from app.index.sqlite_engine import SQLiteIndexEngine
 from app.api.deps import get_repository, get_index_engine
+from app.api.loops import get_learning_service
+from app.application.learning import LearningService, WorkflowError
 
 router = APIRouter(prefix="/knowledge", tags=["Knowledge"])
 
@@ -55,26 +57,21 @@ def get_knowledge_object(
 
     result = obj.model_dump()
     result["backlinks"] = backlinks
+    from app.application.learning import revision, has_verification
+    result["revision"] = revision(obj)
+    result["verification_current"] = has_verification(obj)
+    result["used_in"] = [{**e,"loop_id":loop.id} for loop in repo.list_all(type_filter=KnowledgeType.ENGINEERING_LOOP) for e in loop.workflow.get("reuse",[]) if e.get("knowledge_id")==id]
     return result
 
 @router.post("", response_model=Dict[str, Any])
 def create_or_update_knowledge_object(
     obj: KnowledgeObject,
-    repo: KnowledgeRepository = Depends(get_repository),
-    index_engine: SQLiteIndexEngine = Depends(get_index_engine)
+    service: LearningService = Depends(get_learning_service)
 ):
-    saved_path = repo.save(obj)
-    index_engine.index_object(obj)
-    index_engine.log_activity(
-        activity_type="save_knowledge",
-        target_id=obj.id,
-        details=f"Saved object '{obj.title}' ({obj.id})"
-    )
-    return {
-        "status": "success",
-        "id": obj.id,
-        "file_path": str(saved_path)
-    }
+    try:
+        return service.save_knowledge(obj)
+    except WorkflowError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
 
 @router.delete("/{id}", response_model=Dict[str, Any])
 def delete_knowledge_object(

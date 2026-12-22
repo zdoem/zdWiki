@@ -73,7 +73,7 @@ def serialize_knowledge_object(obj: KnowledgeObject) -> str:
         
     # Memory & Learning Foundation Metadata
     status_val = obj.lifecycle_status.value if isinstance(obj.lifecycle_status, LifecycleStatus) else str(obj.lifecycle_status)
-    metadata["status"] = status_val
+    metadata["status"] = obj.status if obj.type == KnowledgeType.ENGINEERING_LOOP else status_val
     metadata["lifecycle_status"] = status_val
     
     if obj.knowledge_scope and obj.knowledge_scope != KnowledgeScope.IMPLEMENTATION_SPECIFIC:
@@ -123,6 +123,12 @@ def serialize_knowledge_object(obj: KnowledgeObject) -> str:
         metadata["compilation"] = obj.compilation
     if obj.knowledge_objects:
         metadata["knowledge_objects"] = obj.knowledge_objects
+
+    metadata["schema_version"] = obj.schema_version
+    for key in ("workflow", "provenance", "verifications"):
+        value = getattr(obj, key)
+        if value:
+            metadata[key] = value
 
     yaml_dump = yaml.dump(metadata, sort_keys=False, allow_unicode=True).strip()
     body_clean = obj.body.strip()

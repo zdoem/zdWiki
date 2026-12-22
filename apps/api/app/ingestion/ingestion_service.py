@@ -39,7 +39,8 @@ class SourceIngestionService:
         self.storage = RawStorage(raw_dir)
         self.registry = ParserRegistry()
 
-    def detect_secrets(self, document: NormalizedSourceDocument) -> Tuple[str, List[str]]:
+    @staticmethod
+    def detect_secrets(document: NormalizedSourceDocument) -> Tuple[str, List[str]]:
         """
         Scans document sections for potential secrets.
         Returns (secret_scan_status, warnings) and redacts secrets in sections in-place.
@@ -125,103 +126,108 @@ class SourceIngestionService:
         if ext == ".pdf" and not content_bytes.startswith(b"%PDF-"):
             raise ValueError("Invalid PDF file signature.")
 
-        # 3. Store raw immutable artifact safely
-        category = "pdf" if ext == ".pdf" else ("web" if source_url else "docs")
-        target_file, sha_calc, rel_raw_path = self.storage.store_raw(clean_filename, content_bytes, category=category)
+        from app.application.graph_events import track_write
+        source_ids = []
+        with track_write(self.index_engine, source_ids) as progress:
+            # 3. Store raw immutable artifact safely
+            category = "pdf" if ext == ".pdf" else ("web" if source_url else "docs")
+            target_file, sha_calc, rel_raw_path = self.storage.store_raw(clean_filename, content_bytes, category=category)
 
-        # 4. Parse document
-        base_title = title or Path(clean_filename).stem.replace("_", " ").replace("-", " ").title()
-        source_id = f"source-{slugify(base_title)}"
+            # 4. Parse document
+            base_title = title or Path(clean_filename).stem.replace("_", " ").replace("-", " ").title()
+            source_id = f"source-{slugify(base_title)}"
 
-        # If ID already exists in repo, add hash suffix to avoid collision
-        if self.repo.exists(source_id):
-            source_id = f"source-{slugify(base_title)}-{sha[:6]}"
+            # If ID already exists in repo, add hash suffix to avoid collision
+            if self.repo.exists(source_id):
+                source_id = f"source-{slugify(base_title)}-{sha[:6]}"
 
-        parser = self.registry.get_parser(ext, mime_type)
-        metadata = {
-            "title": base_title,
-            "original_filename": clean_filename,
-            "mime_type": mime_type,
-            "size_bytes": len(content_bytes),
-            "sha256": sha
-        }
+            source_ids.append(source_id)
+            parser = self.registry.get_parser(ext, mime_type)
+            metadata = {
+                "title": base_title,
+                "original_filename": clean_filename,
+                "mime_type": mime_type,
+                "size_bytes": len(content_bytes),
+                "sha256": sha
+            }
 
-        parsed_doc = parser.parse(content_bytes, source_id, metadata)
+            parsed_doc = parser.parse(content_bytes, source_id, metadata)
 
-        # 5. Secret scanner
-        secret_status, secret_warnings = self.detect_secrets(parsed_doc)
-        parsed_doc.warnings.extend(secret_warnings)
+            # 5. Secret scanner
+            secret_status, secret_warnings = self.detect_secrets(parsed_doc)
+            parsed_doc.warnings.extend(secret_warnings)
 
-        # Compute derived searchable text representation
-        body_text = ""
-        for sec in parsed_doc.sections:
-            locator_desc = f"{sec.locator.type}: {sec.locator.page or sec.locator.heading or sec.locator.path or sec.locator.start_line or ''}"
-            body_text += f"\n### Section ({locator_desc})\n{sec.text}\n"
+            # Compute derived searchable text representation
+            body_text = ""
+            for sec in parsed_doc.sections:
+                locator_desc = f"{sec.locator.type}: {sec.locator.page or sec.locator.heading or sec.locator.path or sec.locator.start_line or ''}"
+                body_text += f"\n### Section ({locator_desc})\n{sec.text}\n"
 
-        now_str = datetime.utcnow().isoformat()
+            now_str = datetime.utcnow().isoformat()
 
-        # Update parser metadata
-        parser_info = parsed_doc.parser_metadata
-        parser_status = parser_info.get("status", "completed")
-        if parsed_doc.warnings and parser_status == "completed":
-            # If warnings contain structural issues, mark parser status
-            for w in parsed_doc.warnings:
-                if "INVALID_" in w or "CORRUPT_" in w or "EXCEEDED" in w:
-                    parser_status = "failed"
-                elif "OCR_REQUIRED" in w:
-                    parser_status = "ocr_required"
+            # Update parser metadata
+            parser_info = parsed_doc.parser_metadata
+            parser_status = parser_info.get("status", "completed")
+            if parsed_doc.warnings and parser_status == "completed":
+                # If warnings contain structural issues, mark parser status
+                for w in parsed_doc.warnings:
+                    if "INVALID_" in w or "CORRUPT_" in w or "EXCEEDED" in w:
+                        parser_status = "failed"
+                    elif "OCR_REQUIRED" in w:
+                        parser_status = "ocr_required"
 
-        source_obj = KnowledgeObject(
-            id=source_id,
-            type=KnowledgeType.SOURCE,
-            title=base_title,
-            tags=tags or [ext.lstrip("."), "source"],
-            summary=f"Ingested {clean_filename} source",
-            created_at=now_str,
-            updated_at=now_str,
-            status="active",
-            source_type=category,
-            original_filename=clean_filename,
-            mime_type=mime_type,
-            size_bytes=len(content_bytes),
-            sha256=sha,
-            ingested_at=now_str,
-            parser={
-                "name": parser_info.get("name", "Unknown"),
-                "version": parser_info.get("version", "1.0.0"),
-                "status": parser_status
-            },
-            security={
-                "secret_scan_status": secret_status
-            },
-            compilation={
-                "status": "not_started"
-            },
-            knowledge_objects=[],
-            body=(
-                f"## Source Metadata\n"
-                f"- **Raw Path**: `{rel_raw_path}`\n"
-                f"- **SHA256**: `{sha}`\n"
-                f"- **URL**: {source_url or 'N/A'}\n"
-                f"- **Ingested At**: {now_str}\n\n"
-                f"## Extracted Content\n"
-                f"{body_text}"
+            source_obj = KnowledgeObject(
+                id=source_id,
+                type=KnowledgeType.SOURCE,
+                title=base_title,
+                tags=tags or [ext.lstrip("."), "source"],
+                summary=f"Ingested {clean_filename} source",
+                created_at=now_str,
+                updated_at=now_str,
+                status="active",
+                source_type=category,
+                original_filename=clean_filename,
+                mime_type=mime_type,
+                size_bytes=len(content_bytes),
+                sha256=sha,
+                ingested_at=now_str,
+                parser={
+                    "name": parser_info.get("name", "Unknown"),
+                    "version": parser_info.get("version", "1.0.0"),
+                    "status": parser_status
+                },
+                security={
+                    "secret_scan_status": secret_status
+                },
+                compilation={
+                    "status": "not_started"
+                },
+                knowledge_objects=[],
+                body=(
+                    f"## Source Metadata\n"
+                    f"- **Raw Path**: `{rel_raw_path}`\n"
+                    f"- **SHA256**: `{sha}`\n"
+                    f"- **URL**: {source_url or 'N/A'}\n"
+                    f"- **Ingested At**: {now_str}\n\n"
+                    f"## Extracted Content\n"
+                    f"{body_text}"
+                )
             )
-        )
 
-        # Save and index
-        self.repo.save(source_obj)
-        self.index_engine.index_object(source_obj)
-        self.index_engine.log_activity("ingest_source", target_id=source_id, details=f"Ingested {clean_filename} as {source_id}")
+            # Save and index
+            self.repo.save(source_obj)
+            progress.canonical_saved = True
+            self.index_engine.index_object(source_obj)
+            self.index_engine.log_activity("ingest_source", target_id=source_id, details=f"Ingested {clean_filename} as {source_id}")
 
-        return {
-            "status": "success",
-            "source_id": source_id,
-            "title": base_title,
-            "raw_path": rel_raw_path,
-            "sha256": sha,
-            "file_path": source_obj.file_path,
-            "parse_status": parser_status,
-            "secret_scan_status": secret_status,
-            "warnings": parsed_doc.warnings
-        }
+            return {
+                "status": "success",
+                "source_id": source_id,
+                "title": base_title,
+                "raw_path": rel_raw_path,
+                "sha256": sha,
+                "file_path": source_obj.file_path,
+                "parse_status": parser_status,
+                "secret_scan_status": secret_status,
+                "warnings": parsed_doc.warnings
+            }

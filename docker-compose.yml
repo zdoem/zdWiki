@@ -1,30 +1,36 @@
+# Local container development. See deploy/README.md for tokens and production images.
+name: zdwiki-dev
 services:
   api:
     build:
       context: .
       dockerfile: apps/api/Dockerfile
-    ports:
-      - "8000:8000"
-    volumes:
-      - ./apps/api/app:/app/app
-      - ./knowledge:/knowledge
-      - ./var:/app/var
     environment:
-      - ZDWIKI_HOST=0.0.0.0
-      - ZDWIKI_PORT=8000
-      - ZDWIKI_KNOWLEDGE_DIR=/knowledge
-      - ZDWIKI_DB_PATH=/app/var/zdwiki.db
-      - ZDWIKI_RAW_DIR=/knowledge/raw
-      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
-      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-flash-latest}
-
+      ZDWIKI_AUTH_REQUIRED: "true"
+      # Docker's gateway cannot prove that a client is on the host's loopback.
+      ZDWIKI_LOCAL_WEB_ACCESS: "false"
+      ZDWIKI_TOKENS_FILE: /run/zdwiki-secrets/tokens.json
+      ZDWIKI_ALLOWED_HOSTS: localhost,127.0.0.1
+      ZDWIKI_ALLOWED_ORIGINS: http://localhost:8080,http://127.0.0.1:8080
+      ZDWIKI_COOKIE_SECURE: "false"
+    volumes:
+      - ./knowledge:/data/knowledge
+      - ./var:/data/index
+      - ./deploy/secrets:/run/zdwiki-secrets:ro
   web:
     build:
       context: .
       dockerfile: apps/web/Dockerfile
-    ports:
-      - "3000:3000"
+  gateway:
+    image: caddy:2.10.2-alpine
     environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:8000/api
+      SITE_ADDRESS: http://:80
+    ports: ["127.0.0.1:8080:80"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/routes.caddy:/etc/caddy/routes.caddy:ro
     depends_on:
-      - api
+      api:
+        condition: service_healthy
+      web:
+        condition: service_healthy

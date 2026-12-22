@@ -3,7 +3,8 @@ import json
 import time
 from pathlib import Path
 
-sys.path.insert(0, r"z:\DEV\llmwiki\zdWiki\apps\api")
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "apps/api"))
 
 from app.config import settings
 from app.core.repository import MarkdownKnowledgeRepository
@@ -15,7 +16,7 @@ def run_retrieval_benchmarks():
     print("RUNNING KNOWLEDGE BOOTSTRAP RETRIEVAL BENCHMARK")
     print("==================================================")
     
-    benchmarks_path = Path(r"z:\DEV\llmwiki\zdWiki\evals\retrieval\benchmarks.json")
+    benchmarks_path = ROOT / "evals/retrieval/benchmarks.json"
     with open(benchmarks_path, "r", encoding="utf-8") as f:
         benchmarks = json.load(f)
         
@@ -90,7 +91,7 @@ def run_retrieval_benchmarks():
     print("==================================================")
     
     # Save results to evals/answers/
-    out_dir = Path(r"z:\DEV\llmwiki\zdWiki\evals\answers")
+    out_dir = ROOT / "evals/answers"
     out_dir.mkdir(parents=True, exist_ok=True)
     out_file = out_dir / "retrieval_benchmark_results.json"
     with open(out_file, "w", encoding="utf-8") as f:

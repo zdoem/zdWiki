@@ -1,7 +1,6 @@
 from abc import ABC, abstractmethod
 from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field
-import re
 import sqlite3
 from pathlib import Path
 
@@ -14,6 +13,7 @@ from app.models.knowledge import (
 )
 from app.models.context import ProjectContext
 from app.index.sqlite_engine import SQLiteIndexEngine
+from app.core.search_text import search_tokens
 from app.search.ranker import ContextAwareRanker
 
 class SearchResultItem(BaseModel):
@@ -54,12 +54,11 @@ class SearchEngine(ABC):
 
 def sanitize_fts_query(query: str) -> str:
     """Sanitizes user input into valid SQLite FTS5 query terms"""
-    cleaned = re.sub(r"[^\w\s-]", " ", query).strip()
-    tokens = cleaned.split()
+    tokens = search_tokens(query)
     if not tokens:
         return ""
     # Search each token with prefix match
-    fts_tokens = [f'"{tok}"*' if not tok.endswith("*") else f'"{tok}"' for tok in tokens]
+    fts_tokens = [f'"{tok}"*' for tok in tokens]
     return " OR ".join(fts_tokens)
 
 class SQLiteFTSSearchEngine(SearchEngine):
@@ -67,7 +66,13 @@ class SQLiteFTSSearchEngine(SearchEngine):
         self.index_engine = index_engine
         self.ranker = ContextAwareRanker(config_path or Path("config/retrieval.yaml"))
 
-    def search(
+    def search(self, *args, **kwargs) -> SearchResponse:
+        result = self._search(*args, **kwargs)
+        from app.application.graph_events import emit
+        emit(self.index_engine, 'search_completed', [item.id for item in result.results])
+        return result
+
+    def _search(
         self,
         query: str,
         type_filter: Optional[KnowledgeType] = None,

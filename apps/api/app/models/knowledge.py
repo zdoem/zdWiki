@@ -134,6 +134,11 @@ class KnowledgeObject(BaseModel):
     next_review_at: Optional[str] = Field(default=None)
     retrieval_priority: Optional[float] = Field(default=None)
     
+    schema_version: int = 1
+    workflow: Dict[str, Any] = Field(default_factory=dict)
+    provenance: List[Dict[str, Any]] = Field(default_factory=list)
+    verifications: List[Dict[str, Any]] = Field(default_factory=list)
+
     # Body content (Markdown body below frontmatter)
     body: str = Field(default="", description="Markdown body")
     
@@ -169,6 +174,8 @@ class KnowledgeObject(BaseModel):
     @field_validator("lifecycle_status", mode="before")
     @classmethod
     def normalize_lifecycle_status(cls, v: Any, info) -> LifecycleStatus:
+        if info and info.data.get("type") == KnowledgeType.ENGINEERING_LOOP:
+            return LifecycleStatus(v or "current")
         if (not v or v == "current" or v == "active") and info and hasattr(info, "data") and info.data:
             st = info.data.get("status")
             if st and st not in ["active", "current"]:
