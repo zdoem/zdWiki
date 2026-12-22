@@ -99,7 +99,7 @@ def test_mcp_zdwiki_status_and_secret_masking(mcp_server):
     assert resp.result["isError"] is False
     status_data = json.loads(resp.result["content"][0]["text"])
 
-    assert status_data["zdwiki_version"] == "1.1.0"
+    assert status_data["zdwiki_version"] == "1.1.1"
     assert status_data["index_engine"] == "SQLite FTS5"
     assert status_data["total_objects"] > 0
     # Verify no secret leakage

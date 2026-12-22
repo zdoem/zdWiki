@@ -6,6 +6,7 @@ services:
     environment:
       ZDWIKI_AUTH_REQUIRED: "true"
       ZDWIKI_LOCAL_WEB_ACCESS: "false"
+      ZDWIKI_WEB_ACCESS_MODE: ${ZDWIKI_WEB_ACCESS_MODE:-authenticated}
       ZDWIKI_TOKENS_FILE: /run/zdwiki-secrets/tokens.json
       ZDWIKI_ALLOWED_HOSTS: ${ALLOWED_HOSTS:?Set ALLOWED_HOSTS},127.0.0.1,localhost
       ZDWIKI_ALLOWED_ORIGINS: ${PUBLIC_URL:?Set PUBLIC_URL}

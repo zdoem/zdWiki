@@ -1,5 +1,5 @@
 # zdWiki Master Configuration
-version: "1.1.0"
+version: "1.1.1"
 system_name: "zdWiki"
 description: "Engineering Knowledge Operating System"
 

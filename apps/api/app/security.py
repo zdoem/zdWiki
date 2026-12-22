@@ -92,6 +92,20 @@ def local_principal():
     return Principal(id='localhost', kind='human', role='admin', sha256='0' * 64)
 
 
+def full_web_request(request, config):
+    """Opt-in shared access for the configured web authority, never for MCP."""
+    if config.web_access_mode != 'full':
+        return False
+    host = request.headers.get('host', '').lower()
+    origin = request.headers.get('origin')
+    if request.headers.get('sec-fetch-site') in ('cross-site', 'same-site'):
+        return False
+    if not origin and request.method not in ('GET', 'HEAD'):
+        return False
+    return any(url.lower() in (f'http://{host}', f'https://{host}')
+               and (not origin or origin == url) for url in config.allowed_origins)
+
+
 def new_local_session():
     payload = f'{int(time.time()) + LOCAL_SESSION_TTL}.{secrets.token_hex(16)}'
     signature = hmac.new(LOCAL_SESSION_KEY, payload.encode(), hashlib.sha256).hexdigest()
@@ -171,6 +185,8 @@ class AccessMiddleware:
             response.headers['Vary'] = 'Origin'
             return await response(scope, receive, send)
         if path in ('/auth/login', '/auth/logout'):
+            if path == '/auth/login' and request.method == 'GET' and full_web_request(request, self.config):
+                return await RedirectResponse('/', status_code=303, headers={'Cache-Control': 'no-store'})(scope, receive, send)
             if request.method == 'POST' and not origin:
                 return await reject('Origin required', 403)
             return await self.app(scope, receive, send)
@@ -184,10 +200,12 @@ class AccessMiddleware:
         except (OSError, ValueError, KeyError, TypeError):
             return await reject('Authentication configuration unavailable', 503)
         # Explicit Authorization always wins, even when invalid or read-only.
-        if not authorization and not is_mcp and not principal:
+        if 'authorization' not in request.headers and not is_mcp and not principal:
             principal = local_session_principal(request, self.config)
             if not principal and direct_local_request(request, self.config):
                 principal = local_principal()
+            if not principal and path.startswith('/api/') and full_web_request(request, self.config):
+                principal = Principal(id='web-full', kind='human', role='admin', sha256='0' * 64)
         if not principal:
             return await reject('Bearer token required or invalid', 401)
         if cookie_auth and request.method not in ('GET', 'HEAD', 'OPTIONS') and not origin:

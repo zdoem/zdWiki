@@ -104,3 +104,48 @@ def test_required_auth_fails_closed(monkeypatch):
     with pytest.raises(ValueError, match='TOKENS_FILE'):
         with TestClient(app):
             pass
+
+
+def test_full_web_access_is_separate_from_mcp(remote, monkeypatch):
+    client, tokens = remote
+    monkeypatch.setattr(settings, 'local_web_access', False)
+    monkeypatch.setattr(settings, 'web_access_mode', 'full')
+    origin = {'Origin': 'http://testserver'}
+    assert client.get('/auth/login', follow_redirects=False).headers['location'] == '/'
+    assert client.get('/api/stats').status_code == 200
+    assert client.get('/api/knowledge', headers={'Sec-Fetch-Site': 'cross-site'}).status_code == 401
+    assert client.get('/api/knowledge', headers={'Host': 'testserver:9999'}).status_code == 401
+    assert client.get('/api/stats', headers=headers('invalid')).status_code == 401
+    assert client.get('/docs').status_code == 401
+    obj = {'id': 'concept-full-web-test', 'type': 'concept', 'title': 'Full access check'}
+    path = '/api/knowledge/' + obj['id']
+    assert client.post('/api/knowledge', json=obj, headers=origin).status_code == 200
+    assert client.get(path).json()['title'] == obj['title']
+    assert client.delete(path).status_code == 401
+    assert client.delete(path, headers={'Origin': 'https://other.example'}).status_code == 403
+    assert client.delete(path, headers={**origin, **headers(tokens['reader'])}).status_code == 403
+    assert client.delete(path, headers=origin).status_code == 200
+    assert client.get(path).status_code == 404
+    for route in ['/mcp', '/mcp/']:
+        for method in ['get', 'post', 'delete']:
+            assert getattr(client, method)(route, headers=origin).status_code == 401
+        assert rpc(client, 'bad', 'tools/list', path=route).status_code == 401
+        result = rpc(client, tokens['reader'], 'tools/list', path=route).json()
+        assert 'start_loop' not in {t['name'] for t in result['result']['tools']}
+    client.cookies.set('zdwiki_session', tokens['admin'])
+    assert client.post('/mcp', headers=origin, json={}).status_code == 401
+    client.cookies.clear()
+    monkeypatch.setattr(settings, 'web_access_mode', 'authenticated')
+    assert client.get('/api/stats').status_code == 401
+
+
+def test_web_access_mode_configuration(monkeypatch):
+    from app.config import Settings
+    from pydantic import ValidationError
+    monkeypatch.delenv('ZDWIKI_WEB_ACCESS_MODE', raising=False)
+    assert Settings().web_access_mode == 'authenticated'
+    monkeypatch.setenv('ZDWIKI_WEB_ACCESS_MODE', 'full')
+    assert Settings().web_access_mode == 'full'
+    monkeypatch.setenv('ZDWIKI_WEB_ACCESS_MODE', 'invalid')
+    with pytest.raises(ValidationError):
+        Settings()

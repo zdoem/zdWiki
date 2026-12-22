@@ -8,6 +8,7 @@ services:
     environment:
       ZDWIKI_AUTH_REQUIRED: "true"
       ZDWIKI_LOCAL_WEB_ACCESS: "false"
+      ZDWIKI_WEB_ACCESS_MODE: ${ZDWIKI_WEB_ACCESS_MODE:-authenticated}
       ZDWIKI_TOKENS_FILE: /run/zdwiki-secrets/tokens.json
       ZDWIKI_ALLOWED_HOSTS: localhost,127.0.0.1
       ZDWIKI_ALLOWED_ORIGINS: http://127.0.0.1:18080

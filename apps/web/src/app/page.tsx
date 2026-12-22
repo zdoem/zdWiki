@@ -214,7 +214,7 @@ const ConsoleMain: React.FC = () => {
                         : "bg-brass/10 text-brass border-brass/25"
                     }`}
                   >
-                    {isSpace ? "HUD" : "v1.1.0"}
+                    {isSpace ? "HUD" : "v1.1.1"}
                   </span>
                 </div>
                 <div className="text-[10px] font-mono text-[var(--sidebar-muted)] flex items-center gap-1">

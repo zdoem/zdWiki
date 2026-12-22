@@ -16,6 +16,7 @@ os.environ['ZDWIKI_DB_PATH'] = str(TEST_ROOT/'index.db')
 os.environ['GEMINI_API_KEY'] = ''
 os.environ['GEMINI_API_KEY_FILE'] = ''
 os.environ['ZDWIKI_AUTH_REQUIRED'] = 'false'
+os.environ['ZDWIKI_WEB_ACCESS_MODE'] = 'authenticated'
 os.environ['ZDWIKI_TOKENS_FILE'] = ''
 from app.core.repository import MarkdownKnowledgeRepository
 from app.index.sqlite_engine import SQLiteIndexEngine

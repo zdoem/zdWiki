@@ -16,7 +16,7 @@ ssh $server 'mkdir -p ~/zdwiki-import && chmod 700 ~/zdwiki-import'
 scp $archive .\zdwiki-deploy.tar.gz "${server}:zdwiki-import/"
 ```
 
-ใช้ไฟล์ zdwiki-deploy.tar.gz จาก artifact ชื่อ zdwiki-deployment ของ tag v1.1.0 ตรวจ SSH fingerprint ก่อนส่งข้อมูล อย่าส่ง ZIP ขึ้น GitHub ไฟล์นี้ไม่ได้เข้ารหัสในตัว
+ใช้ไฟล์ zdwiki-deploy.tar.gz จาก artifact ชื่อ zdwiki-deployment ของ tag v1.1.1 ตรวจ SSH fingerprint ก่อนส่งข้อมูล อย่าส่ง ZIP ขึ้น GitHub ไฟล์นี้ไม่ได้เข้ารหัสในตัว
 
 ## 2. เตรียม Ubuntu เครื่องใหม่
 

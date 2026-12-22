@@ -9,6 +9,7 @@ services:
       ZDWIKI_AUTH_REQUIRED: "true"
       # Docker's gateway cannot prove that a client is on the host's loopback.
       ZDWIKI_LOCAL_WEB_ACCESS: "false"
+      ZDWIKI_WEB_ACCESS_MODE: ${ZDWIKI_WEB_ACCESS_MODE:-authenticated}
       ZDWIKI_TOKENS_FILE: /run/zdwiki-secrets/tokens.json
       ZDWIKI_ALLOWED_HOSTS: localhost,127.0.0.1
       ZDWIKI_ALLOWED_ORIGINS: http://localhost:8080,http://127.0.0.1:8080

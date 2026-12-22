@@ -62,8 +62,33 @@ by clients and appropriate proxy configuration; do not disable TLS verification.
 
 Open `/auth/login` and paste a **human** token to sign in. The browser uses an
 HttpOnly, SameSite=Strict cookie (8 hours); production cookies require HTTPS.
-REST requires a Bearer token or that cookie. MCP always requires a Bearer token.
+In authenticated mode REST requires a Bearer token or that cookie. MCP always requires a Bearer token.
 The UI and API use the same origin; images do not encode your domain.
+
+### Optional login-free Web on a trusted network (v1.1.1)
+
+Production defaults to `ZDWIKI_WEB_ACCESS_MODE=authenticated`. To grant everyone
+who can reach this service full administrator access to the Web and its REST API,
+set `ZDWIKI_WEB_ACCESS_MODE=full` in deploy/.env and recreate the API. Keep
+`ZDWIKI_AUTH_REQUIRED=true`, `ZDWIKI_LOCAL_WEB_ACCESS=false` and the existing
+tokens file. Older Compose files must also pass the new variable under
+`services.api.environment`:
+
+```yaml
+      ZDWIKI_WEB_ACCESS_MODE: ${ZDWIKI_WEB_ACCESS_MODE:-authenticated}
+```
+
+Use the exact browser origin including the port for PUBLIC_URL. Open the root
+URL directly. In full mode /auth/login redirects to the dashboard, anonymous
+web actions share the human admin identity web-full, and explicit Bearer tokens
+retain their own permissions. Both /mcp and /mcp/ still require a valid Bearer
+token. To restore login set the mode back to authenticated and recreate the API.
+
+Limit access at the network boundary. Anyone who can reach the Web API can
+read, modify or delete data and invoke billable providers. Origin checks are
+browser safeguards, not authentication. Require independent access control
+before forwarding this service through an external reverse proxy. Plain HTTP
+does not encrypt agent tokens. Use HTTPS for untrusted links.
 
 ## 3. MCP clients
 
@@ -104,12 +129,12 @@ status. Readiness follows index rebuild and MCP manager startup.
 
 ## 4. GitHub build and release
 
-Push a version tag such as `v1.1.0`. CI runs backend tests, knowledge lint,
+Push a version tag such as `v1.1.1`. CI runs backend tests, knowledge lint,
 frontend tests/build and real container/SDK smoke tests. It uploads the **tested
 images** between jobs, then publishes to:
 
-- `ghcr.io/<lowercase-owner>/zdwiki-api:v1.1.0`
-- `ghcr.io/<lowercase-owner>/zdwiki-web:v1.1.0`
+- `ghcr.io/<lowercase-owner>/zdwiki-api:v1.1.1`
+- `ghcr.io/<lowercase-owner>/zdwiki-web:v1.1.1`
 
 Both also receive `sha-<full-git-sha>` tags. The deployment artifact records their
 digests. The workflow uses GITHUB_TOKEN with package-write permission only in the

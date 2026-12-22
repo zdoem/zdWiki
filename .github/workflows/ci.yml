@@ -84,6 +84,12 @@ jobs:
         run: docker compose -p zdwiki-smoke -f deploy/compose.smoke.yml up -d --build --wait --wait-timeout 180
       - name: Test HTTP MCP with official client
         run: python deploy/smoke.py --url http://127.0.0.1:18080 --token-file var/smoke-secrets/smoke-reader.token
+      - name: Verify full Web access keeps MCP token protection
+        env:
+          ZDWIKI_WEB_ACCESS_MODE: full
+        run: |
+          docker compose -p zdwiki-smoke -f deploy/compose.smoke.yml up -d --no-build --wait --wait-timeout 120
+          python deploy/smoke.py --full-web --url http://127.0.0.1:18080 --token-file var/smoke-secrets/smoke-reader.token
       - name: Test Thai search offline in read-only API image
         run: |
           docker run --rm --read-only --network none --tmpfs /tmp \

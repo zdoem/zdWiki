@@ -66,7 +66,7 @@ export default function Sidebar() {
           </div>
           <div>
             <Wordmark className="font-heading font-bold tracking-tight text-textMain leading-none text-base" />
-            <span className="text-[10px] text-textMuted font-mono tracking-wide">v1.1.0 • Knowledge OS</span>
+            <span className="text-[10px] text-textMuted font-mono tracking-wide">v1.1.1 • Knowledge OS</span>
           </div>
         </Link>
       </div>

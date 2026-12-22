@@ -8,13 +8,13 @@ runner = CliRunner()
 def test_cli_version():
     res = runner.invoke(cli_app, ["--version"])
     assert res.exit_code == 0
-    assert "zdWiki CLI v1.1.0" in res.stdout
+    assert "zdWiki CLI v1.1.1" in res.stdout
 
 def test_cli_status_json():
     res = runner.invoke(cli_app, ["status", "--json"])
     assert res.exit_code == 0
     data = json.loads(res.stdout)
-    assert data["zdwiki_version"] == "1.1.0"
+    assert data["zdwiki_version"] == "1.1.1"
     assert data["total_objects"] >= 40
     assert data["index_engine"] == "SQLite FTS5"
     assert data["index_status"] == "ready"

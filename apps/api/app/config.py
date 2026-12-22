@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from typing import Literal
 from pydantic import BaseModel, Field
 
 def env_secret(name):
@@ -40,6 +41,10 @@ class Settings(BaseModel):
     allowed_origins: list[str] = Field(default_factory=lambda: env_list('ZDWIKI_ALLOWED_ORIGINS', 'http://localhost:3000,http://127.0.0.1:3000,http://localhost:8000,http://127.0.0.1:8000'))
     cookie_secure: bool = Field(default_factory=lambda: os.getenv('ZDWIKI_COOKIE_SECURE', 'true').lower() == 'true')
     local_web_access: bool = Field(default_factory=lambda: os.getenv('ZDWIKI_LOCAL_WEB_ACCESS', 'true').lower() == 'true')
+    web_access_mode: Literal['authenticated', 'full'] = Field(
+        default_factory=lambda: os.getenv('ZDWIKI_WEB_ACCESS_MODE', 'authenticated'),
+        validate_default=True,
+    )
 
     @property
     def knowledge_dir(self) -> Path:
